@@ -216,3 +216,143 @@ h1, h2, h3, h4, .font-heading {
     word-break: break-word;
   }
 }
+
+
+/* =========================================================
+   AFFLUENTACCELERATORS — PREMIUM EXPERIENCE REFRESH
+   Preserves existing content, forms and application flows.
+   ========================================================= */
+:root {
+  --aa-ink: #17251f;
+  --aa-forest: #082b20;
+  --aa-forest-deep: #041a13;
+  --aa-gold: #c5a04a;
+  --aa-gold-soft: #e6d6a8;
+  --aa-paper: #f7f6f1;
+  --aa-muted: #66736b;
+  --aa-line: rgba(19, 48, 36, .12);
+  --aa-radius: 22px;
+  --aa-shadow: 0 22px 60px rgba(8, 32, 23, .09);
+}
+html { scroll-padding-top: 92px; }
+body {
+  background: var(--aa-paper) !important;
+  color: var(--aa-ink) !important;
+  font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif !important;
+  letter-spacing: -.012em;
+}
+::selection { background: var(--aa-gold-soft); color: var(--aa-forest-deep); }
+header.sticky {
+  background: rgba(5, 31, 22, .94) !important;
+  border-bottom: 1px solid rgba(220, 190, 119, .2) !important;
+  box-shadow: 0 8px 30px rgba(0,0,0,.12) !important;
+  backdrop-filter: blur(18px);
+}
+header.sticky > div { min-height: 76px; height: 76px !important; }
+header a .font-heading { letter-spacing: -.045em; }
+#open-nav-drawer {
+  border-radius: 50% !important;
+  background: rgba(255,255,255,.07) !important;
+  border-color: rgba(230,214,168,.34) !important;
+  transition: transform .25s ease, background .25s ease;
+}
+#open-nav-drawer:hover { transform: rotate(5deg); background: rgba(255,255,255,.14) !important; }
+section { scroll-margin-top: 84px; }
+section[id] { position: relative; }
+#hero {
+  min-height: 650px;
+  padding-top: clamp(76px, 10vw, 130px) !important;
+  padding-bottom: clamp(92px, 12vw, 150px) !important;
+  background:
+    radial-gradient(ellipse at 82% 18%, rgba(197,160,74,.17), transparent 32%),
+    radial-gradient(ellipse at 4% 100%, rgba(31,105,74,.3), transparent 38%),
+    linear-gradient(128deg, #041a13 0%, #082b20 58%, #0d3829 100%) !important;
+}
+#hero:after {
+  content: "";
+  position: absolute;
+  width: min(42vw, 560px); aspect-ratio: 1;
+  right: -8%; top: 10%;
+  border: 1px solid rgba(230,214,168,.13);
+  border-radius: 50%;
+  box-shadow: 0 0 0 42px rgba(230,214,168,.025), 0 0 0 86px rgba(230,214,168,.02);
+  pointer-events: none;
+}
+#hero > * { position: relative; z-index: 1; }
+#hero h1 {
+  max-width: 900px;
+  font-size: clamp(2.8rem, 6.1vw, 5.7rem) !important;
+  line-height: 1.035 !important;
+  letter-spacing: -.065em !important;
+  font-weight: 750 !important;
+}
+#hero p { line-height: 1.8; }
+#hero a, section a, button { transition: transform .22s ease, box-shadow .22s ease, background .22s ease; }
+#hero a[class*="rounded"], section a[class*="rounded"], button[class*="rounded"] {
+  border-radius: 999px !important;
+}
+#hero a[class*="bg-gold"], section a[class*="bg-gold"] {
+  box-shadow: 0 12px 28px rgba(197,160,74,.2);
+}
+#hero a[class*="bg-gold"]:hover, section a[class*="bg-gold"]:hover {
+  transform: translateY(-2px); box-shadow: 0 16px 34px rgba(197,160,74,.28);
+}
+#about, #programmes, #experience, #insights, section.bg-\[\#f8faf8\] {
+  background: var(--aa-paper) !important;
+}
+#services, #why-us, #insights { background: #fff !important; }
+#about, #services, #approach, #programmes, #why-us, #experience,
+#careers, #events-spotlight, #insights { padding-top: clamp(76px, 8vw, 112px) !important; padding-bottom: clamp(76px, 8vw, 112px) !important; }
+section h2 {
+  letter-spacing: -.052em !important;
+  line-height: 1.12 !important;
+  font-weight: 750 !important;
+}
+section h3 { letter-spacing: -.035em !important; line-height: 1.25 !important; }
+section p { line-height: 1.78; }
+#services [class*="rounded-"], #why-us [class*="rounded-"],
+#programmes [class*="rounded-"], #experience [class*="rounded-"],
+#insights [class*="rounded-"] {
+  border-radius: var(--aa-radius) !important;
+}
+#services [class*="shadow"], #why-us [class*="shadow"],
+#programmes [class*="shadow"], #experience [class*="shadow"],
+#insights [class*="shadow"] {
+  box-shadow: 0 12px 36px rgba(8,32,23,.055) !important;
+}
+#services [class*="border"], #why-us [class*="border"],
+#programmes [class*="border"], #experience [class*="border"],
+#insights [class*="border"] { border-color: var(--aa-line) !important; }
+#approach, #careers, #events-spotlight {
+  background-color: var(--aa-forest-deep) !important;
+}
+#approach { background-image: radial-gradient(ellipse at 90% 12%, rgba(197,160,74,.12), transparent 34%) !important; }
+#careers { background-image: linear-gradient(125deg, #06271c, #0a3828) !important; }
+#events-spotlight { background-image: linear-gradient(145deg, #041a13, #0b3023 65%, #08251b) !important; }
+input, select, textarea {
+  border-radius: 12px !important;
+  border: 1px solid rgba(19,48,36,.18) !important;
+  background: #fff !important;
+  min-height: 48px;
+  box-shadow: none !important;
+}
+input:focus, select:focus, textarea:focus {
+  outline: none !important;
+  border-color: var(--aa-gold) !important;
+  box-shadow: 0 0 0 4px rgba(197,160,74,.14) !important;
+}
+button:focus-visible, a:focus-visible { outline: 3px solid var(--aa-gold) !important; outline-offset: 3px; }
+footer { background: #041a13 !important; }
+@media (max-width: 768px) {
+  header.sticky > div { min-height: 68px; height: 68px !important; }
+  #hero { min-height: auto; padding-top: 76px !important; padding-bottom: 88px !important; }
+  #hero:after { width: 78vw; right: -35%; top: 18%; opacity: .7; }
+  #hero h1 { font-size: clamp(2.55rem, 12vw, 4rem) !important; }
+  #about, #services, #approach, #programmes, #why-us, #experience,
+  #careers, #events-spotlight, #insights { padding-top: 68px !important; padding-bottom: 68px !important; }
+  section h2 { font-size: clamp(2rem, 9vw, 3.15rem) !important; }
+  #hero a[class*="rounded"], section a[class*="rounded"] { min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *:before, *:after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
