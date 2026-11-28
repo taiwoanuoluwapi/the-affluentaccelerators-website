@@ -356,3 +356,43 @@ footer { background: #041a13 !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *:before, *:after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+
+/* Homepage first-screen cleanup and three clear primary actions */
+#hero {
+  min-height: 0 !important;
+  padding-top: clamp(28px, 4vw, 52px) !important;
+  padding-bottom: clamp(52px, 7vw, 84px) !important;
+}
+#hero .aa-hero-cta {
+  min-height: 52px;
+  border-radius: 999px !important;
+  border: 1px solid transparent;
+  text-decoration: none;
+  transition: transform .2s ease, box-shadow .2s ease, background .2s ease;
+}
+#hero .aa-hero-cta:hover { transform: translateY(-2px); }
+#hero .aa-cta-book {
+  color: #10251b !important;
+  background: linear-gradient(115deg,#f5d46d,#d4a62c) !important;
+  border-color: #f5d46d !important;
+  box-shadow: 0 10px 25px rgba(212,166,44,.2);
+}
+#hero .aa-cta-inquiry {
+  color: #fff !important;
+  background: rgba(255,255,255,.045) !important;
+  border-color: rgba(238,213,151,.75) !important;
+}
+#hero .aa-cta-inquiry:hover { background: rgba(255,255,255,.12) !important; }
+#hero .aa-cta-whatsapp {
+  color: #fff !important;
+  background: #167b50 !important;
+  border-color: #35a875 !important;
+  box-shadow: 0 10px 25px rgba(22,123,80,.18);
+}
+#hero .aa-cta-whatsapp:hover { background: #116b44 !important; }
+#hero .aa-cta-book, #hero .aa-cta-inquiry, #hero .aa-cta-whatsapp { white-space: nowrap; }
+@media (max-width: 768px) {
+  #hero { min-height: 0 !important; padding-top: 28px !important; padding-bottom: 54px !important; }
+  #hero .aa-hero-cta { width: 100%; min-height: 50px; }
+}
