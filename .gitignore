@@ -12,3 +12,7 @@ DerivedData/
 .cache/
 .DS_Store
 *.log
+
+# isolated preview build output
+public-preview-dist/
+node_modules/
