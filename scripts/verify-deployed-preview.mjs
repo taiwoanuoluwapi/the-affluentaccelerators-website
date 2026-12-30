@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 const origin=process.argv[2];
 const ownerOrigin=process.argv[3];
-if(!origin?.startsWith('https://')||!origin.includes('-git-affluent-')||!origin.endsWith('.vercel.app'))throw Error('Explicit preview branch URL required');
+if(!origin?.startsWith('https://')||!origin.includes('-git-aff-')||!origin.endsWith('.vercel.app'))throw Error('Explicit preview branch URL required');
 const base=origin+'/api/v1';
 async function req(path,method='GET',data,extra={}){
  const r=await fetch(base+path,{method,headers:{...(data?{'Content-Type':'application/json'}:{}),...extra},body:data?JSON.stringify(data):undefined,redirect:'error'});
