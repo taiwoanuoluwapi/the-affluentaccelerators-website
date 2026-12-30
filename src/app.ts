@@ -1,3 +1,5 @@
+import { quota, report } from "./intelligence.js";
+import { gateway, type Gateway } from "./gateway.js";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { Database, one, rows } from "./db.js";
@@ -40,6 +42,7 @@ type Env = { Variables: { identity: Identity } };
 type Options = {
   db: Database;
   verifyOwner: VerifyOwner;
+  ai?: Gateway;
   projectId: string;
   origins: string[];
   rateSalt: string;
@@ -91,12 +94,12 @@ export function buildApp(options: Options) {
       );
     await next();
   });
-  app.use(
-    "*",
+  app.use("*", (c, next) =>
     bodyLimit({
-      maxSize: 256 * 1024,
+      maxSize:
+        c.req.path === "/api/v1/owner/ai/report" ? 3 * 1024 * 1024 : 256 * 1024,
       onError: (c) => c.json({ error: "Request too large" }, 413),
-    }),
+    })(c, next),
   );
   app.use("/owner/*", async (c, next) => {
     const token = c.req
@@ -372,6 +375,12 @@ export function buildApp(options: Options) {
       ),
     }),
   );
+  app.post("/owner/ai/report", async (c) => {
+    const b = await body(c);
+    const call = options.ai ?? gateway(c.req.header("x-vercel-oidc-token"));
+    await quota(db, c.get("identity").sub, options.rateSalt);
+    return c.json(await report(db, call, b));
+  });
   app.get("/owner/workspace", async (c) => {
     await db.transaction(activateDue);
     const metrics = await one(

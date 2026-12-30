@@ -6,6 +6,31 @@
     mode: "isolated-preview",
   };
   const base = cfg.apiBase;
+  document
+    .querySelectorAll(".fly a")
+    .forEach((a) =>
+      a.addEventListener("click", () => (a.closest("details").open = false)),
+    );
+  const tracks = {
+    "business-development": [
+      "1794409532-762538d8",
+      "Business Development Manager",
+      "Research prospects, practise discovery calls and build a pipeline from first contact to proposal.",
+      "A prospect list, outreach sequence and weekly sales review.",
+    ],
+    "executive-assistant": [
+      "1794380163-c794c2d7",
+      "Executive Assistant",
+      "Manage a founder\u2019s calendar, prepare briefs, document decisions and keep commitments visible.",
+      "A weekly briefing pack, decision log and follow-up tracker.",
+    ],
+    "social-media": [
+      "1794409532-3fda3e86",
+      "Social Media Manager",
+      "Define an audience, turn a campaign goal into a content calendar and evaluate the response.",
+      "A campaign brief, publishing calendar and performance report.",
+    ],
+  };
   const page = (location.pathname.split("/").pop() || "index").replace(
     /\.html$/,
     "",
@@ -408,6 +433,17 @@
   function formPage(it) {
     const form = formBox("Your details"),
       answers = questions(form, it.fields);
+    const select = form.querySelector(
+      "select[name=answer_service],select[name=answer_path],select[name=answer_track]",
+    );
+    const option = params.get("option");
+    if (
+      select &&
+      option !== null &&
+      /^\d$/.test(option) &&
+      Number(option) + 1 < select.options.length
+    )
+      select.selectedIndex = Number(option) + 1;
     submit(
       form,
       "/forms/" + it.slug + "/submissions",
@@ -416,7 +452,11 @@
       "received",
       it.slug === "free-business-audit"
         ? "Request my free audit"
-        : "Submit answers",
+        : it.slug === "career-application"
+          ? "Submit application"
+          : it.slug === "advisory-enquiry"
+            ? "Send enquiry"
+            : "Submit answers",
     );
     split(
       intro(
@@ -493,6 +533,63 @@
       };
     }
     split(info, paneRoot);
+    if (it.slug === "capital-conversations") {
+      const topics = div(
+        "wrap section col",
+        kicker("Inside the conversation"),
+        heading("What makes a business investable?"),
+        div(
+          "trio",
+          pane(
+            heading("Founder dependency", 3),
+            text(
+              "Which decisions stop when you step away? Learn to document those decisions and hand them over.",
+            ),
+          ),
+          pane(
+            heading("Margins and cash flow", 3),
+            text(
+              "Trace one order from sale to payment. Check what remains after direct costs and how long collection takes.",
+            ),
+          ),
+          pane(
+            heading("Questions for the host", 3),
+            text(
+              "Bring one decision you need to make. Add your question when you choose a session.",
+            ),
+          ),
+        ),
+      );
+      topics.append(
+        heading("Before you register"),
+        sub("An online conversation hosted by Fulfilment Taiwo."),
+      );
+      for (const [q, answer] of [
+        [
+          "Is there a fee?",
+          "The preview session is free. Choose a date and register once for that session.",
+        ],
+        [
+          "Where will we meet?",
+          "The event is planned for Google Meet. This test website records a sample registration only. It does not send meeting invitations.",
+        ],
+        [
+          "Is a replay guaranteed?",
+          "No replay has been announced. Plan to attend the live session.",
+        ],
+        [
+          "How will my information be used?",
+          "The team can view your question with your registration. Marketing consent is optional. Use fictional data during this preview.",
+        ],
+      ])
+        topics.append(
+          el("details", { class: "unfold" }, [
+            el("summary", { text: q }),
+            col(text(answer)),
+          ]),
+        );
+      main.append(topics);
+    }
   }
   function product(it) {
     const artBox = graphic(it, "book");
@@ -781,7 +878,7 @@
           graphic(book, "book"),
         ),
       );
-    const pages = content.filter(
+    const pages = activeItems(content).filter(
       (i) => i.slug !== "home" && i.kind !== "programme",
     );
     if (pages.length)
@@ -811,15 +908,41 @@
     product: ["products", "Shop", product],
     checkout: ["products", "Shop", product],
     program: ["content", "Talent development", programme],
-    careers: ["content", "Programmes", programme],
   };
   function programme(it) {
     const body = col(
       intro(it.kind, it.title, it.description),
       div("article", it.body || ""),
     );
-    if (it.form_slug)
-      body.append(link("application", it.form_slug, "Register interest"));
+    const track = Object.hasOwn(tracks, it.slug) ? tracks[it.slug] : null;
+    if (track)
+      body.append(
+        heading("What you’ll practise", 3),
+        text(track[2]),
+        heading("Your portfolio", 3),
+        text(track[3]),
+      );
+    if (it.form_slug) {
+      const cta = link("application", it.form_slug, "Register interest");
+      if (track && it.form_slug === "programme-interest") {
+        const slot = {
+          "executive-assistant": 0,
+          "business-development": 1,
+          "social-media": 2,
+        }[it.slug];
+        cta.href += "&option=" + slot;
+      }
+      body.append(cta);
+    }
+    if (track && !it.hero_image)
+      return split(
+        body,
+        el("img", {
+          src: "/images/photo-" + track[0] + ".jpg",
+          alt: track[1],
+          class: "art",
+        }),
+      );
     if (it.link_slug) body.append(link("program", it.link_slug, "Read more"));
     if (it.hero_image) split(body, graphic(it, "poster"));
     else screen(body);
@@ -849,6 +972,14 @@
       );
       for (const it of items) {
         const box = pane();
+        if (kind === "content" && Object.hasOwn(tracks, it.slug))
+          box.append(
+            el("img", {
+              src: "/images/photo-" + tracks[it.slug][0] + ".jpg",
+              alt: tracks[it.slug][1],
+              class: "art",
+            }),
+          );
         if (kind === "events") box.append(graphic(it, "poster"));
         if (kind === "products")
           box.append(graphic(it, "book"), tag(it.kind), B(money(it)));
@@ -887,6 +1018,21 @@
       screen(
         kicker("The AffluentAccelerators"),
         H(title),
+        ...(kind === "forms"
+          ? [
+              text(
+                "Request an audit, discuss a project or apply for a programme. Choose a form to get started.",
+              ),
+            ]
+          : []),
+        ...(kind === "content"
+          ? [
+              text(
+                "Explore a three-month trainee track or visit Careers to find the 90-day programme, placements and progression.",
+              ),
+              a("All career pathways ↗", "/careers", "link"),
+            ]
+          : []),
         items.length ? grid : text("There are no published items here yet."),
       );
     } catch (e) {

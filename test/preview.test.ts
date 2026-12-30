@@ -968,3 +968,164 @@ test("connected workspace groups repeat enquiries and preserves unlisted answers
     "Dispatched",
   );
 });
+
+test("owner-only intelligence, scoped source links, calculated fallback and media boundaries", async () => {
+  const calls: any[] = [];
+  let unavailable = false;
+  const service = buildApp({
+    db,
+    projectId: project,
+    rateSalt: "local-test-ai",
+    origins: [],
+    verifyOwner: async (t) =>
+      t === "owner-fixture"
+        ? { sub: owner, email: "owner@example.test" }
+        : null,
+    ai: async (path, body, headers) => {
+      calls.push({ path, body, headers });
+      if (unavailable) throw new Error("secret error");
+      return {
+        choices: [{ message: { content: "Review this contact [R1]." } }],
+      };
+    },
+  });
+  const send = async (body: any, op = "report", token = "owner-fixture") => {
+    const r = await service.request("/api/v1/owner/ai/" + op, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: r.status, data: (await r.json()) as any };
+  };
+  await cleanRate();
+  const c = await draft("contacts", {
+    name: "AI Fixture",
+    email: "assistant@example.test",
+    phone: "+12025550137",
+  });
+  const lead = await draft("leads", {
+    contact_id: c.id,
+    title: "Sample project",
+    source: "site",
+    status: "new",
+  });
+  const ask = {
+    page: "crm",
+    record: c.id,
+    scope: "only",
+    question: "What is missing this week?",
+  };
+  assert.equal((await send(ask, "report", "")).status, 401);
+  assert.equal((await send(ask, "report", "wrong")).status, 403);
+  assert.equal((await send({ ...ask, record: "arbitrary" })).status, 400);
+  assert.equal(
+    (await send({ ...ask, record: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" }))
+      .status,
+    404,
+  );
+  assert.equal((await send({ ...ask, scope: "raw" })).status, 400);
+  assert.equal(
+    (await send({ ...ask, question: "Delete this contact" })).data.mode,
+    "read-only",
+  );
+  assert.equal(calls.length, 0);
+  const answer = ok(await send(ask));
+  assert.equal(answer.mode, "ai");
+  assert.equal(answer.sources[0].id, c.id);
+  assert.equal(answer.totals["Lead records added"], 1);
+  assert.equal(answer.totals["Orders placed"], 0);
+  assert.match(answer.period, /WAT/);
+  const payload = JSON.parse(calls[0].body.messages[1].content[0].text);
+  assert.equal(payload.context.evidence.length, 2);
+  assert.equal(payload.context.evidence[0].label, "AI Fixture");
+  assert(!JSON.stringify(calls).includes("assistant@example.test"));
+  assert(!JSON.stringify(calls).includes("12025550137"));
+  assert(!JSON.stringify(calls).includes("owner-fixture"));
+  assert(!calls[0].body.tools);
+  assert.equal(
+    ok(await call("/owner/leads/" + lead.id)).item.revision,
+    lead.revision,
+  );
+  const file = {
+    mime: "text/csv",
+    data: Buffer.from("name,amount\nDemo,5").toString("base64"),
+  };
+  ok(await send({ ...ask, file }));
+  assert.match(calls.at(-1).body.messages[1].content[1].text, /Demo,5/);
+  assert.equal(
+    (await send({ ...ask, file: { ...file, mime: "application/pdf" } })).status,
+    415,
+  );
+  assert.equal(
+    (await send({ ...ask, file: { ...file, mime: "text/html" } })).status,
+    415,
+  );
+  assert.equal(
+    (await send({ ...ask, file: { ...file, data: "a".repeat(67000) } })).status,
+    413,
+  );
+  const voice = {
+    mime: "audio/webm",
+    data: Buffer.from("1a45dfa300", "hex").toString("base64"),
+  };
+  assert.equal((await send({ ...ask, file: voice })).status, 415);
+  assert.equal((await send({ voice }, "transcribe")).status, 404);
+  unavailable = true;
+  const fallback = ok(await send({ ...ask, scope: "all", range: "all" }));
+  assert.equal(fallback.mode, "calculated");
+  assert(!JSON.stringify(fallback).includes("secret error"));
+  assert(fallback.totals["Orders placed"] > 0);
+
+  await db.query("update rate_limits set count=60");
+  assert.equal((await send(ask)).status, 429);
+});
+
+test("direct Gemini transport uses server credential and inline attachment without sending media to another host", async () => {
+  const { gateway, explain } = await import("../src/gateway.js");
+  const prev = process.env.GEMINI_API_KEY,
+    oldFetch = globalThis.fetch;
+  try {
+    process.env.GEMINI_API_KEY = "fixture-google";
+    let count = 0;
+    globalThis.fetch = async (url, opts) => {
+      count++;
+      assert.equal(
+        new URL(String(url)).hostname,
+        "generativelanguage.googleapis.com",
+      );
+      assert.equal(
+        new Headers(opts?.headers).get("x-goog-api-key"),
+        "fixture-google",
+      );
+      const body = JSON.parse(String(opts?.body));
+      assert.deepEqual(body.contents[0].parts[1].inlineData, {
+        mimeType: "application/pdf",
+        data: "JVBERi0=",
+      });
+      return Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: { parts: [{ text: "A test report [File]." }] },
+          },
+        ],
+      });
+    };
+    assert.equal(
+      await explain(
+        gateway("ignored"),
+        { question: "Summarise this." },
+        { mime: "application/pdf", data: "JVBERi0=" },
+      ),
+      "A test report [File].",
+    );
+    assert.equal(count, 1);
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (prev === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prev;
+  }
+});
