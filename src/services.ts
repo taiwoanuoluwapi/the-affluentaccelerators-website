@@ -1,3 +1,4 @@
+import { attachUpload } from "./intakeFiles.js";
 import { Database, Query, one, rows, json } from "./db.js";
 import {
   fail,
@@ -67,6 +68,7 @@ export const ownerDoc = (r: any) => ({
   publish_at: r.publish_at,
   created_at: r.created_at,
   updated_at: r.updated_at,
+  ...(r.kind==='forms' && typeof r.response_count==='number' ? { response_count:r.response_count, can_delete:r.can_delete===true } : {}),
   ...(publicKinds.includes(r.kind)
     ? { public_path: pathFor(r.kind, r.data.slug, r.data.kind) }
     : {}),
@@ -97,6 +99,7 @@ export async function createDoc(
   actor: string,
 ) {
   const d = docData(checkKind(kind), input);
+  if(kind==="content"&&d.form_slug){await db.query("select singleton from calendar_lock where singleton for update");if(!await one(db,"select 1 from documents where kind='forms' and slug=$1",[d.form_slug]))fail(409,"Choose an existing form for the website link.");}
   await checkRefs(db, kind, d);
   const r = await one<any>(
     db,
@@ -116,11 +119,15 @@ export async function updateDoc(
 ) {
   const b = obj(input);
   return db.transaction(async (tx) => {
+    if(kind==="content"||kind==="forms")await tx.query("select singleton from calendar_lock where singleton for update");
     const old = await getDoc(tx, kind, id, true);
     if (uuid(b.revision) !== old.revision)
       fail(409, "Record changed. Refresh before editing.");
+    if(kind==="forms"&&old.state==="archived")fail(409,"Restore the archived form into a draft before editing.");
     const patch = b.patch === undefined ? b : obj(b.patch),
       d = docData(kind, { ...old.data, ...patch });
+    if(kind==="content"&&d.form_slug&&!await one(tx,"select 1 from documents where kind='forms' and slug=$1",[d.form_slug]))fail(409,"Choose an existing form for the website link.");
+    if(kind==="forms"&&old.slug!==d.slug&&(await formReferenced(tx,old,true)||await one(tx,"select 1 from publication_versions where document_id=$1",[id])))fail(409,"A referenced or previously published form slug cannot change.");
     await checkRefs(tx, kind, d);
     if (old.published_version && old.slug !== d.slug)
       fail(
@@ -134,7 +141,7 @@ export async function updateDoc(
     );
     if (!r) fail(409, "Record changed.");
     await audit(tx, actor, "update", kind, id, {
-      previous_revision: old.revision,
+      previous_revision: old.revision, schedule_cancelled: old.pending_version!==null,
     });
     return ownerDoc(r);
   });
@@ -155,6 +162,7 @@ export async function reviewPublication(
   return db.transaction(async (tx) => {
     const d = await getDoc(tx, kind, id, true);
     if (uuid(b.revision) !== d.revision) fail(409, "Review the latest draft.");
+    if(kind==="forms"&&d.state==="archived")fail(409,"Restore the archived form into a draft before publishing.");
     const snap = snapshot(d);
     const r = await one<any>(
       tx,
@@ -186,7 +194,7 @@ export async function publish(
   if (schedule && Date.parse(schedule) <= Date.now())
     fail(400, "Choose a future publication time.");
   return db.transaction(async (tx) => {
-    if (kind === "events")
+    if (["events","forms","content"].includes(kind))
       await tx.query(
         "select singleton from calendar_lock where singleton for update",
       );
@@ -198,6 +206,7 @@ export async function publish(
     );
     if (!r || r.base_revision !== d.revision)
       fail(409, "Review expired or draft changed.");
+    if(kind==="content"&&r!.snapshot.form_slug&&!await one(tx,"select 1 from documents where kind='forms' and slug=$1 and published_version is not null",[r!.snapshot.form_slug]))fail(409,"Publish the linked form before publishing this website content.");
     if (kind === "events") {
       const existing = await rows<any>(
         tx,
@@ -257,8 +266,10 @@ export async function unpublish(
   const b = obj(input);
   if (b.confirmed !== true) fail(400, "Confirm unpublishing.");
   return db.transaction(async (tx) => {
+    if(kind==="forms")await tx.query("select singleton from calendar_lock where singleton for update");
     const d = await getDoc(tx, kind, id, true);
     if (uuid(b.revision) !== d.revision) fail(409, "Record changed.");
+    if(kind==="forms"&&await formReferenced(tx,d,false))fail(409,"This form is linked by published or scheduled website content. Review and publish a replacement before archiving.");
     const r = await one<any>(
       tx,
       "update documents set state='archived',published_version=null,pending_version=null,publish_at=null,revision=gen_random_uuid(),updated_at=now() where id=$1 returning *",
@@ -269,6 +280,36 @@ export async function unpublish(
     });
     return ownerDoc(r);
   });
+}
+// Only business-owned preview records can be changed through the authenticated owner API.
+export async function formReferenced(db:Query,d:any,includeDrafts:boolean){
+ return !!await one(db,`select 1 from documents x where x.kind='content' and x.id<>$1 and (
+ ($3::boolean and x.data->>'form_slug'=$2) or exists(select 1 from publication_versions v where v.document_id=x.id and (v.id=x.published_version or v.id=x.pending_version) and v.snapshot->>'form_slug'=$2)) limit 1`,[d.id,d.slug,includeDrafts]);
+}
+export async function formLifecycle(db:Query,d:any){
+ const r=await one<any>(db,`select (select count(*)::int from submissions where form_id=$1) response_count,
+ (exists(select 1 from publication_versions where document_id=$1) or exists(select 1 from intake_requests where resource_id=$1)
+ or exists(select 1 from intake_files where form_id=$1) or exists(select 1 from source_ids where record_id=$1) or exists(select 1 from publication_reviews where document_id=$1 and used_at is not null)) dependent`,[d.id]);
+ return {response_count:Number(r?.response_count??0),can_delete:d.state==='draft'&&!d.published_version&&!d.pending_version&&r?.response_count===0&&r?.dependent===false&&!(await formReferenced(db,d,true))};
+}
+export async function restoreForm(db:Database,id:string,input:unknown,actor:string){
+ const b=obj(input);if(b.confirmed!==true)fail(400,"Confirm restoring this form to a private draft.");
+ return db.transaction(async tx=>{
+  const d=await getDoc(tx,'forms',id,true);if(uuid(b.revision)!==d.revision||d.state!=='archived')fail(409,"Only the current archived form can be restored.");
+  const r=await one<any>(tx,"update documents set state='draft',published_version=null,pending_version=null,publish_at=null,revision=gen_random_uuid(),updated_at=now() where id=$1 and revision=$2 returning *",[id,d.revision]);
+  await audit(tx,actor,"restore_draft","forms",id);return ownerDoc(r);
+ });
+}
+export async function deleteEmptyForm(db:Database,id:string,input:unknown,actor:string){
+ const b=obj(input);if(b.confirmed!==true||b.confirmation!=='DELETE')fail(400,"Type DELETE and confirm permanently deleting the empty draft.");
+ return db.transaction(async tx=>{
+  await tx.query("select singleton from calendar_lock where singleton for update");
+  const d=await getDoc(tx,'forms',id,true);
+  if(uuid(b.revision)!==d.revision)fail(409,"Record changed. Refresh before deleting.");
+  const check=await formLifecycle(tx,d);if(!check.can_delete)fail(409,"Only an empty, unused, never-published draft can be permanently deleted. Archive this form instead.");
+  const r=await one<any>(tx,"delete from documents where id=$1 and revision=$2 and kind='forms' and state='draft' returning id",[id,d.revision]);if(!r)fail(409,"Record changed.");
+  await audit(tx,actor,"delete_empty_draft","forms",id,{title:d.data.title});return {id,deleted:true};
+ });
 }
 /** Scheduled content is visible only from its exact previously approved version.
  * Opportunistic activation on relevant reads; owner cron can call activateDue.
@@ -469,18 +510,28 @@ export async function submitForm(db: Database, s: string, input: unknown) {
     return idempotent(tx, "form", r.id, b, async () => {
       if (uuid(b.version) !== r.published_version)
         fail(409, "The form changed. Reload and review the latest questions.");
-      const answers = validateAnswers(r.snapshot.fields, b.answers ?? {}),
-        c = await syntheticContact(tx, b.contact);
-      const saved = await one<any>(
-        tx,
-        "insert into submissions(reference,form_id,form_version,contact_id,answers) values($1,$2,$3,$4,$5) returning id,reference",
-        [ref("AA-SUB"), r.id, r.published_version, c.id, json(answers)],
-      );
-      await consentEvent(tx, c.id, "form", saved!.id, b.consent);
-      await intakeLead(tx, c, r.snapshot.title, "Website form");
-      await audit(tx, "public_preview", "submission", "forms", r.id, {
-        submission_id: saved!.id,
-      });
+      const specs=r.snapshot.fields??[];
+      const contactInput=contact(b.contact);
+      const mapped=specs.filter((f:any)=>f.contact_key);
+      const rawAnswers=obj(b.answers??{});
+      const qspec=specs.filter((f:any)=>f.type!=="file"&&!f.contact_key);
+      const answers=validateAnswers(qspec,rawAnswers);
+      for(const f of mapped){
+        const val=(contactInput as any)[f.contact_key];
+        Object.assign(answers,validateAnswers([f],{[f.id]:val}));
+      }
+      // Hidden source metadata can identify the selected service; never trust arbitrary text.
+      const allowedSources=["strategy-advisory","analysis-research","business-development","operations-systems","acceleration"];
+      const source=allowedSources.includes(b.service_source) ? "Website form: "+b.service_source : "Website form";
+      const c=await syntheticContact(tx,contactInput);
+      const saved=await one<any>(tx,
+        "insert into submissions(reference,form_id,form_version,contact_id,answers,source) values($1,$2,$3,$4,$5,$6) returning id,reference",
+        [ref("AA-SUB"),r.id,r.published_version,c.id,json(answers),source]);
+      await attachUpload(tx,r,b,saved!.id);
+      await consentEvent(tx,c.id,"form",saved!.id,b.consent);
+      const lead=await intakeLead(tx,c,r.snapshot.title,source);
+      if(lead?.id)await tx.query("update submissions set lead_id=$2 where id=$1",[saved!.id,lead.id]);
+      await audit(tx,"public_preview","submission","forms",r.id,{submission_id:saved!.id});
       return { ...saved, status: "received" };
     });
   });
@@ -719,7 +770,7 @@ export async function listOwnerTable(db: Query, kind: string) {
   )[kind];
   const records = await rows<any>(
     db,
-    "select v.snapshot,r.*,jsonb_build_object('name',c.data->>'name','email',c.data->>'email','phone',c.data->>'phone') as contact from " +
+    "select v.snapshot,r.*,jsonb_build_object('name',c.data->>'name','email',c.data->>'email','phone',c.data->>'phone') as contact " + (kind==="submissions"?",(select jsonb_build_object('id',f.id,'name',f.name,'size_bytes',f.size_bytes,'sha256',f.sha256,'chunks',ceil(f.size_bytes::numeric/1048576)::int) from intake_files f where f.submission_id=r.id and f.sha256 is not null) attachment ":" ")+"from " +
       kind +
       " r join documents c on c.id=r.contact_id join publication_versions v on v.id=r." +
       version +

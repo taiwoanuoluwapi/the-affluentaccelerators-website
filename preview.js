@@ -36,7 +36,9 @@
     "",
   );
   const params = new URLSearchParams(location.search);
-  const slug = params.get("slug");
+  const legacyFormAliases={"business-audit":"free-business-audit","consulting-inquiry":"free-business-audit","audit-inquiry":"free-business-audit","business-audit-inquiry":"free-business-audit","analyst-application":"career-application","internship-application":"internship-application"};
+  const askedSlug=params.get("slug")||(["forms","survey","application","interest"].includes(page)?legacyFormAliases[location.hash.slice(1)]:null);
+  const slug=askedSlug==="analyst-application"?"career-application":askedSlug;
   const el = (name, attrs = {}, children = []) => {
     const n = document.createElement(name);
     for (const [k, v] of Object.entries(attrs)) {
@@ -430,7 +432,118 @@
     form.elements.contact_email.placeholder = "ada@example.test";
     return form;
   }
+
+  function intakeSelector(active) {
+    return div("intake-selection", heading("Apply, Inquire, or Get Started",3),
+      ...[
+        ["free-business-audit","Get a Free Business Audit"],
+        ["career-application","Analyst Application"],
+        ["internship-application","Internship Application"],
+      ].map(([slug,title])=>a(title,route("survey",slug),active===slug?"active":"")),
+      a("Careers & Pathway →","/careers",""),a("Join WhatsApp Channel ↗","https://whatsapp.com/channel/0029VbF4VgZAojYzawgu8I0Q",""));
+  }
+  const sourceOptions=["strategy-advisory","analysis-research","business-development","operations-systems","acceleration"];
+  const uploadNonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,"0")).join("");
+  async function uploadPart(file,start,end){
+    const data=new Uint8Array(await file.slice(start,end).arrayBuffer());
+    let binary="";
+    for(let k=0;k<data.length;k+=32768)binary+=String.fromCharCode(...data.subarray(k,k+32768));
+    return btoa(binary);
+  }
+  function sourceIntake(it) {
+    const specs0=it.fields||[];
+    const specs=specs0.some(f=>f.contact_key)?specs0:[
+      {id:"contact-name",label:"Full name",type:"text",required:true,contact_key:"name"},
+      {id:"contact-email",label:"Email address",type:"email",required:true,contact_key:"email"},
+      {id:"contact-company",label:"Business name",type:"text",required:false,contact_key:"company"},
+      {id:"contact-phone",label:"Phone",type:"phone",required:false,contact_key:"phone"},...specs0];
+    const fileSpec=specs.find(f=>f.type==="file");
+    const isAudit=it.source_form==="free-business-audit";
+    const form=el("form",{class:"card fields",novalidate:""});
+    let step=0, busy=false,prior="",requestKey="",uploadToken="",uploadDone=false,fileRevision=0;
+    const progress=el("p",{class:"intake-progress","aria-live":"polite"});
+    const inputs=new Map();
+    const groups=isAudit?[specs.slice(0,4),specs.slice(4,9),specs.slice(9)]:[specs.slice(0,4),specs.slice(4,8),specs.slice(8)].filter(x=>x.length);
+    const titles=isAudit?["Personal & contact details","Business information","Business diagnosis"]:["Personal & contact details","Background","Application details"];
+    const panels=groups.map((group,i)=>{
+      const panel=div("intake-step",heading(titles[i],3));
+      for(const f of group){
+        const label=f.label+(f.required?" *":"");
+        let input;
+        if(f.type==="file"){
+          input=el("input",{type:"file",accept:".pdf,application/pdf","aria-label":f.label});
+          input.addEventListener("change",()=>{fileRevision++;});
+          const box=div("intake-file",el("label",{},[f.label,input]),sub("PDF documents only • Max 10MB • fictional preview files only"));panel.append(box);
+        }else{
+          const attrs={name:f.id,required:f.required?"":null,placeholder:f.placeholder||null,"aria-label":f.label};
+          input=f.type==="select"?el("select",attrs,[el("option",{value:"",text:"Select "+f.label,disabled:true}),...f.options.map((v,j)=>el("option",{value:v,text:f.option_labels?.[j]||v}))]):f.type==="textarea"?el("textarea",{...attrs,maxlength:6000}):el("input",{...attrs,type:f.type==="phone"?"tel":f.type,maxlength:500});
+          if(f.default_option)input.value=f.default_option;
+          else if(f.type==="select")input.value="";
+          panel.append(el("label",{},[label,input]));
+        }
+        inputs.set(f.id,input);
+      }
+      return panel;
+    });
+    const back=el("button",{type:"button",class:"btn o",text:"Back"});
+    const next=el("button",{type:"button",class:"btn",text:"Continue →"});
+    const controls=div("intake-controls",back,next);
+    const button=el("button",{class:"btn",type:"submit",text:isAudit?"Submit & Get My Free Business Audit":"Submit application"});
+    const message=el("div",{class:"answer",role:"status"});
+    const final=div("intake-final",consent("request_consent","I agree to submit these fictional details for this request.",true),consent("marketing","I would also like business updates. Optional."),button);
+    form.append(progress,...panels,controls,final,message);
+    function show(i){step=i;panels.forEach((p,j)=>p.hidden=j!==step);back.hidden=step===0;next.hidden=step===panels.length-1;final.hidden=step!==panels.length-1;progress.textContent="Step "+(step+1)+" of "+panels.length;message.textContent="";}
+    // Explicitly validate the active step; hidden inputs cannot receive validation focus.
+    function valid(i){const group=groups[i];for(const f of group){const el=inputs.get(f.id);if(f.type!=="file"&&!el.checkValidity()){show(i);el.reportValidity();return false;}}return true;}
+    back.onclick=()=>{if(!busy){show(step-1);progress.scrollIntoView({block:"start"});}};
+    next.onclick=()=>{if(!busy&&valid(step)){show(step+1);progress.scrollIntoView({block:"start"});}};
+    form.onsubmit=async e=>{
+      e.preventDefault();if(busy)return;
+      for(let i=0;i<panels.length;i++)if(!valid(i))return;
+      if(!final.querySelector("[name=request_consent]").checked){show(panels.length-1);final.querySelector("[name=request_consent]").reportValidity();return;}
+      busy=true;button.disabled=true;
+      const lock=()=>Array.from(form.querySelectorAll("input,select,textarea,button")).forEach(n=>n.disabled=true);
+      const unlock=()=>Array.from(form.querySelectorAll("input,select,textarea,button")).forEach(n=>n.disabled=false);
+      lock();
+      try{
+        const contact={},answers={};
+        for(const f of specs){if(f.type==="file")continue;const node=inputs.get(f.id);let v=node.value.trim();if(f.type==="number"&&v!=="")v=Number(v);if(f.type==="checkbox")v=node.checked;if(f.contact_key)contact[f.contact_key]=v;else answers[f.id]=v;}
+        if(!/@(?:example\.(?:com|org|net|test)|[^@.]+\.example\.test)$/i.test(contact.email)||!contact.name||
+           (contact.phone&&!/^\+120255501[0-9]{2}$/.test(contact.phone.replace(/[ ()-]/g,""))))
+          throw Error("Use fictional preview details only: example.test email and a reserved fictional phone (+12025550101).");
+        const file=fileSpec?inputs.get(fileSpec.id).files?.[0]:null;
+        if(file&&(file.size<1||file.size>10485760||!file.name.toLowerCase().endsWith(".pdf")||(file.type&&file.type!=="application/pdf")))throw Error("Choose one PDF no larger than 10 MB.");
+        if(fileSpec?.alternative_field&&!file&&!answers[fileSpec.alternative_field])throw Error("Provide a PDF CV or portfolio link.");
+        const service=params.get("service");
+        const data={version:it.version,contact,answers,consent:{marketing:final.querySelector("[name=marketing]").checked},...(sourceOptions.includes(service)?{service_source:service}:{})};
+        const fingerprint=JSON.stringify([data,file?{name:file.name,size:file.size,modified:file.lastModified,revision:fileRevision}:null]);
+        if(prior!==fingerprint){prior=fingerprint;requestKey=uuid();uploadToken=uploadNonce();uploadDone=false;}
+        const endpoint="/forms/"+encodeURIComponent(it.slug);
+        if(file&&!uploadDone){
+          message.textContent="Preparing private PDF upload…";
+          const begin=await req(endpoint+"/upload",{method:"POST",body:JSON.stringify({version:it.version,idempotency_key:requestKey,field_id:fileSpec.id,upload_token:uploadToken,name:file.name,size_bytes:file.size,mime:"application/pdf"})});
+          if(!begin.id||begin.chunk_bytes!==1048576)throw Error("Unable to confirm upload setup.");
+          const count=Math.ceil(file.size/begin.chunk_bytes);
+          for(let i=0;i<count;i++){
+            message.textContent="Uploading private PDF ("+(i+1)+" / "+count+")…";
+            const data=await uploadPart(file,i*begin.chunk_bytes,(i+1)*begin.chunk_bytes);
+            const part=await req(endpoint+"/upload-chunk",{method:"POST",body:JSON.stringify({id:begin.id,upload_token:uploadToken,index:i,data})});
+            if(part.index!==i)throw Error("Upload part not confirmed.");
+          }
+          uploadDone=true;
+        }
+        message.textContent="Saving your test response…";
+        const result=await req(endpoint+"/submissions",{method:"POST",body:JSON.stringify({...data,idempotency_key:requestKey,...(file?{upload_token:uploadToken}:{})})});
+        if(result.status!=="received"||!result.reference)throw Error("Response not confirmed. Retry with the same details.");
+        const saved=pane(tag("Preview only"),heading("Thank you, "+contact.name+"."),text("Your response is saved for owner review."),B(result.reference),sub("No messages were sent. This is a test record."),a("Back to home","/","link"));
+        form.replaceWith(saved);saved.scrollIntoView({block:"center"});
+      }catch(err){message.textContent=err.message||"Unable to confirm submission. Retry with the same details.";unlock();busy=false;}
+    };
+    show(0);
+    screen(div("intake-form-shell",intakeSelector(it.slug),intro(it.source_form==="free-business-audit"?"Free Business Audit":"Applications",it.title,it.description||"Use fictional preview details only. No messages or payment will be sent."),form));
+  }
   function formPage(it) {
+    if(it.fields?.some(f=>f.contact_key||f.type==="file"))return sourceIntake(it);
     const form = formBox("Your details"),
       answers = questions(form, it.fields);
     const select = form.querySelector(
@@ -823,16 +936,16 @@
     const hero = main.querySelector(".hero");
     if (doc) {
       const title = hero.querySelector("h1");
-      if (doc.title !== "Build a business that can grow beyond you.") {
+      if (doc.title !== "Build a business that can grow beyond you." && doc.title !== "We Accelerate Businesses. We Develop People. We Build Growth Systems.") {
         title.classList.add("alt");
         title.textContent = doc.title;
       }
-      if (doc.description)
+      if (doc.description && doc.description !== "We help you win clients, give your team clear responsibilities and put the way you work into a playbook others can follow.")
         hero.querySelector("p").textContent = doc.description;
       const primary = hero.querySelector(".audit");
       if (doc.button) primary.replaceChildren(doc.button + " →");
       if (doc.form_slug) primary.href = route("survey", doc.form_slug);
-      if (doc.hero_image && /^(https:\/\/|\/(?![\\/]))/.test(doc.hero_image))
+      if (doc.hero_image && /^(https:\/\/|\/(?![\\/]))/.test(doc.hero_image) && !doc.hero_image.includes("cohort.jpg"))
         hero.querySelector("img").src = doc.hero_image;
     }
     const target = document.getElementById("features");
@@ -960,6 +1073,7 @@
         throw Error("Cannot verify preview mode.");
       ready = true;
       if (page === "index") return await home();
+      if (page === "forms" && !slug) {const items=await list("forms");return screen(div("intake-form-shell",intro("Applications & inquiries","Apply, Inquire, or Get Started","Choose the form that fits your purpose. Preview accepts fictional details only."),intakeSelector(""),heading("Other published forms",3),...items.filter(i=>!["free-business-audit","career-application","internship-application"].includes(i.slug)&&!i.slug.startsWith("demo-")).map(i=>pane(heading(i.title,3),text(i.description),link("survey",i.slug,"Open form")))));}
       const [kind, title, display] = routes[page];
       if (slug) return display(await detail(kind, slug));
       const items = activeItems(

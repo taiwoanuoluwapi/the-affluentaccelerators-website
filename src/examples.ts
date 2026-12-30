@@ -1,5 +1,5 @@
 // Approved design examples. Only used in isolated test databases.
-export const examples: [string, any][] = [
+const exampleRecords: [string, any][] = [
   [
     "content",
     {
@@ -172,3 +172,6 @@ export const examples: [string, any][] = [
     },
   ]),
 ];
+
+// Publish form dependencies before website links in the isolated fixture.
+export const examples=exampleRecords.sort((a,b)=>Number(b[0]==="forms")-Number(a[0]==="forms"));

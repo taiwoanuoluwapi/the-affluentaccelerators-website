@@ -1,3 +1,4 @@
+import { beginUpload,uploadChunk,ownerFileChunk } from "./intakeFiles.js";
 import { quota, report } from "./intelligence.js";
 import { gateway, type Gateway } from "./gateway.js";
 import { Hono } from "hono";
@@ -18,6 +19,9 @@ import {
   audit,
   book,
   createDoc,
+  formLifecycle,
+  restoreForm,
+  deleteEmptyForm,
   getDoc,
   getPublished,
   listOwnerTable,
@@ -97,7 +101,7 @@ export function buildApp(options: Options) {
   app.use("*", (c, next) =>
     bodyLimit({
       maxSize:
-        c.req.path === "/api/v1/owner/ai/report" ? 3 * 1024 * 1024 : 256 * 1024,
+        c.req.path === "/api/v1/owner/ai/report" ? 3 * 1024 * 1024 : /\/public\/forms\/[^/]+\/upload-chunk$/.test(c.req.path) ? 1536*1024 : 256 * 1024,
       onError: (c) => c.json({ error: "Request too large" }, 413),
     })(c, next),
   );
@@ -214,6 +218,18 @@ export function buildApp(options: Options) {
       items: await slots(db, c.req.param("slug"), c.req.query("date") ?? ""),
     }),
   );
+  app.post("/public/forms/:slug/upload",async c=>c.json(await beginUpload(db,c.req.param("slug"),await body(c)),201));
+  app.post("/public/forms/:slug/upload-chunk",async c=>c.json(await uploadChunk(db,c.req.param("slug"),await body(c))));
+  app.get("/owner/submissions/:id/attachment/:fileId/:index",async c=>{
+    const result=await ownerFileChunk(db,c.req.param("id"),c.req.param("fileId"),c.req.param("index"));
+    await audit(db,actor(c),"attachment_download","submissions",uuid(c.req.param("id")),{part:result.index});
+    return c.json(result);
+  });
+  app.post("/owner/submissions/:id/reviewed",async c=>{
+    const id=uuid(c.req.param("id"));const b=await body(c);if(b.confirmed!==true)fail(400,"Confirm review.");
+    const row=await one(db,"update submissions set reviewed_at=coalesce(reviewed_at,now()) where id=$1 returning id,reviewed_at",[id]);if(!row)fail(404,"Submission not found");
+    await audit(db,actor(c),"submission_reviewed","submissions",id);return c.json({item:row});
+  });
   app.post("/public/forms/:slug/submissions", async (c) =>
     c.json(await submitForm(db, c.req.param("slug"), await body(c)), 201),
   );
@@ -393,7 +409,16 @@ export function buildApp(options: Options) {
     );
     const data = await rows<any>(
       db,
-      "select * from documents where kind in ('contacts','leads','deals','events','forms','content','products','booking-types') order by updated_at desc limit 1500",
+      `select d.*,case when d.kind='forms' then (select count(*)::int from submissions s where s.form_id=d.id) end response_count,
+case when d.kind='forms' then (d.state='draft' and d.published_version is null and d.pending_version is null
+and not exists(select 1 from submissions s where s.form_id=d.id)
+and not exists(select 1 from intake_files f where f.form_id=d.id)
+and not exists(select 1 from publication_versions v where v.document_id=d.id)
+and not exists(select 1 from intake_requests i where i.resource_id=d.id)
+and not exists(select 1 from source_ids s where s.record_id=d.id)
+and not exists(select 1 from publication_reviews r where r.document_id=d.id and r.used_at is not null)
+and not exists(select 1 from documents x where x.kind='content' and (x.data->>'form_slug'=d.slug or exists(select 1 from publication_versions v where v.document_id=x.id and (v.id=x.published_version or v.id=x.pending_version) and v.snapshot->>'form_slug'=d.slug)))) end can_delete
+from documents d where d.kind in ('contacts','leads','deals','events','forms','content','products','booking-types') order by d.updated_at desc limit 1500`,
     );
     const [bookings, registrations, submissions, orders, consents] =
       await Promise.all([
@@ -447,7 +472,7 @@ export function buildApp(options: Options) {
       if (!r) fail(404, "Record not found");
       return c.json(result(r));
     }
-    return c.json(result(ownerDoc(await getDoc(db, kind, id))));
+    const d=await getDoc(db,kind,id);return c.json(result(ownerDoc(kind==="forms"?{...d,...await formLifecycle(db,d)}:d)));
   });
   app.post("/owner/:kind", async (c) => {
     const kind = c.req.param("kind"),
@@ -470,6 +495,8 @@ export function buildApp(options: Options) {
       ),
     );
   });
+  app.post("/owner/forms/:id/restore",async c=>c.json(result(await restoreForm(db,c.req.param("id"),await body(c),actor(c)))));
+  app.post("/owner/forms/:id/delete-draft",async c=>c.json(result(await deleteEmptyForm(db,c.req.param("id"),await body(c),actor(c)))));
   app.post("/owner/:kind/:id/review", async (c) =>
     c.json(
       await reviewPublication(

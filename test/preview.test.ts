@@ -1129,3 +1129,38 @@ test("direct Gemini transport uses server credential and inline attachment witho
     else process.env.GEMINI_API_KEY = prev;
   }
 });
+
+test("form lifecycle guards deletion, link dependencies, response retention, restore and schedule invalidation",async()=>{
+ const form=()=>({slug:"lifecycle-"+crypto.randomUUID().slice(0,8),title:"Fictional lifecycle",description:"Preview only",fields:[{id:"goal",label:"Goal",type:"text",required:true}]});
+ const d=await draft("forms",form());
+ const details=ok(await call("/owner/forms/"+d.id)).item;assert.equal(details.can_delete,true);
+ assert.equal((await call("/owner/forms/"+d.id+"/delete-draft",{revision:d.revision,confirmed:true,confirmation:"wrong"})).status,400);
+ assert.equal((await call("/owner/forms/"+d.id+"/delete-draft",{revision:crypto.randomUUID(),confirmed:true,confirmation:"DELETE"})).status,409);
+ assert.equal((await call("/owner/forms/"+d.id+"/delete-draft",{revision:d.revision,confirmed:true,confirmation:"DELETE"},"POST","")).status,401);
+ ok(await call("/owner/forms/"+d.id+"/delete-draft",{revision:d.revision,confirmed:true,confirmation:"DELETE"}));assert.equal((await call("/owner/forms/"+d.id)).status,404);
+ const f=await draft("forms",form()),published=await publishDoc("forms",f);
+ await cleanRate();const submission=await call("/public/forms/"+f.slug+"/submissions",{version:published.published_version,contact:{...sample,email:"lifecycle@example.test"},answers:{goal:"fictional goal"},consent:{marketing:false},idempotency_key:crypto.randomUUID()});
+ assert.ok(submission.status===200||submission.status===201,JSON.stringify(submission.data));
+ const linked=await draft("content",{slug:"life-link-"+crypto.randomUUID().slice(0,8),title:"Fixture content",kind:"programme",form_slug:f.slug});
+ assert.equal((await publishDoc("content",linked)).state,"published");
+ assert.equal((await call("/owner/forms/"+f.id+"/unpublish",{revision:published.revision,confirmed:true})).status,409);
+ const lc=ok(await call("/owner/content/"+linked.id)).item;ok(await call("/owner/content/"+linked.id+"/unpublish",{revision:lc.revision,confirmed:true}));
+ const archived=ok(await call("/owner/forms/"+f.id+"/unpublish",{revision:published.revision,confirmed:true})).item;
+ assert.equal(archived.state,"archived");assert.equal((await call("/public/forms/"+f.slug)).status,404);assert.equal(ok(await call("/owner/forms/"+f.id)).item.response_count,1);
+ assert.equal((await call("/owner/forms/"+f.id+"/review",{revision:archived.revision})).status,409);
+ const restored=ok(await call("/owner/forms/"+f.id+"/restore",{revision:archived.revision,confirmed:true})).item;assert.equal(restored.state,"draft");assert.equal(restored.published_version,null);
+ assert.equal(ok(await call("/owner/forms/"+f.id)).item.can_delete,false);
+ assert.equal((await call("/owner/forms/"+f.id+"/delete-draft",{revision:restored.revision,confirmed:true,confirmation:"DELETE"})).status,409);
+ const scheduled=await publishDoc("forms",restored,new Date(Date.now()+3600000).toISOString());assert.equal(scheduled.state,"scheduled");
+ const edited=ok(await call("/owner/forms/"+f.id,{revision:scheduled.revision,title:"Updated fixture"},"PATCH")).item;assert.equal(edited.state,"draft");assert.equal(edited.pending_version,null);assert.equal(edited.publish_at,null);
+ assert.equal(ok(await call("/owner/forms/"+f.id)).item.response_count,1);
+});
+
+test("CSV-mapped contact dry run rejects conflicting email and real data before commit",async()=>{
+ const source="CSV fixture "+crypto.randomUUID().slice(0,8);
+ const row={kind:"contacts",legacy_id:"line1",data:{name:"Fictional A",email:"csv@example.test",company:"Synthetic"}};
+ const stage=ok(await call("/owner/imports/dry-run",{source,rows:[row,{...row,legacy_id:"line2",data:{...row.data,name:"Conflicting"}}]}),201);
+ assert.equal(stage.issues.length,1);
+ assert.equal((await call("/owner/imports/"+stage.batch_id+"/commit",{review_token:stage.review_token,confirmed:true})).status,409);
+ const r=ok(await call("/owner/imports/dry-run",{source,rows:[{...row,data:{...row.data,email:"not-example@domain.invalid"}}]}),201);assert.equal(r.issues.length,1);
+});

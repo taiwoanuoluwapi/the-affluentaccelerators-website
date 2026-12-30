@@ -171,11 +171,11 @@ function mediaUrl(v: unknown) {
   } catch {}
   return fail(400, "Use HTTPS or a same-site image URL");
 }
-function fields(v: unknown) {
+function fields(v: unknown, intake=false) {
   if (!Array.isArray(v) || v.length < 1 || v.length > 50)
     fail(400, "Create 1–50 form fields");
   const ids = new Set<string>();
-  return (v as any[]).map((raw) => {
+  const mapped = (v as any[]).map((raw) => {
     const f = obj(raw);
     const id = str(f.id, 80, true);
     if (
@@ -193,6 +193,7 @@ function fields(v: unknown) {
       "select",
       "checkbox",
       "number",
+      ...(intake ? ["file","url"] : []),
     ]);
     let options: string[] | undefined;
     if (type === "select") {
@@ -206,14 +207,26 @@ function fields(v: unknown) {
       if (new Set(options).size !== options!.length)
         fail(400, "Duplicate options");
     }
+    const contact_key = intake && f.contact_key ? choice(f.contact_key,["name","email","phone","company"]) : undefined;
+    if(contact_key && !["text","email","phone"].includes(type))fail(400,"Invalid contact field.");
+    const option_labels = options && Array.isArray(f.option_labels) && f.option_labels.length===options.length ? f.option_labels.map((x:any)=>str(x,180,true)) : undefined;
     return {
-      id,
-      label: str(f.label, 180, true),
-      type,
-      required: yesno(f.required),
-      ...(options ? { options } : {}),
+      id,label: str(f.label, 180, true),type,required: yesno(f.required),
+      ...(options ? {options} : {}),...(option_labels?{option_labels}:{}),
+      ...(intake&&f.placeholder?{placeholder:str(f.placeholder,500)}:{}),
+      ...(options&&f.default_option&&options.includes(f.default_option)?{default_option:f.default_option}:{}),
+      ...(contact_key?{contact_key}:{}),
+      ...(intake&&type==="file"&&f.alternative_field?{alternative_field:str(f.alternative_field,80,true)}:{}),
     };
   });
+  if(intake){
+    const keys=mapped.filter(x=>x.contact_key).map(x=>x.contact_key);
+    if(keys.length && (!keys.includes("name")||!keys.includes("email")||new Set(keys).size!==keys.length))fail(400,"Contact fields must include unique name and email.");
+    const file=mapped.filter(x=>x.type==="file");
+    if(file.length>1)fail(400,"Only one PDF attachment is supported.");
+    if(file.some(x=>x.alternative_field&&!mapped.some(y=>y.id===x.alternative_field&&y.type==="url")))fail(400,"File alternate must be a URL field.");
+  }
+  return mapped;
 }
 const clock = (v: unknown) => {
   const s = str(v, 5, true);
@@ -277,7 +290,7 @@ export function docData(kind: string, input: unknown): Record<string, any> {
       link_slug: x.link_slug ? slug(x.link_slug) : "",
     };
   if (kind === "forms")
-    return { ...basic, unlisted: yesno(x.unlisted), fields: fields(x.fields) };
+    return { ...basic, unlisted: yesno(x.unlisted), fields: fields(x.fields,true), ...(x.source_form ? {source_form:choice(x.source_form,["free-business-audit","analyst-application","internship-application","consulting-inquiry"])} : {}) };
   if (kind === "products")
     return {
       ...basic,
@@ -370,6 +383,7 @@ export function validateAnswers(fields: any[], answers: unknown) {
         fail(400, "Invalid number: " + f.label);
     } else if (f.type === "email") v = email(v);
     else if (f.type === "phone") v = phone(v);
+    else if(f.type==="url"){v=str(v,500,true);try{const u=new URL(v);if(!["https:","http:"].includes(u.protocol))throw Error();}catch{fail(400,"Invalid URL: "+f.label);}}
     else if (f.type === "select") {
       if (!f.options?.includes(v)) fail(400, "Invalid option: " + f.label);
     } else v = str(v, f.type === "textarea" ? 6000 : 500, f.required);

@@ -7,7 +7,7 @@ function sourceName(v:unknown){const s=str(v,80,true);if(!/^[a-zA-Z0-9 _.-]+$/.t
  * Source IDs are immutable; changed legacy rows require owner reconciliation. */
 export async function stageImport(db:Database,input:unknown,actor:string){
  const b=obj(input),source=sourceName(b.source);if(!Array.isArray(b.rows)||!b.rows.length||b.rows.length>500)fail(400,'Select 1–500 synthetic import rows.');
- const clean:ImportRow[]=[];const issues:any[]=[];const seen=new Set<string>();let duplicate=0;
+ const clean:ImportRow[]=[];const issues:any[]=[];const seen=new Set<string>();const emails=new Map<string,string>();let duplicate=0;
  for(const [i,val] of b.rows.entries()){
   try{
    const x=obj(val),kind=str(x.kind,30,true),legacy_id=str(x.legacy_id,200,true);if(!docKinds.includes(kind))fail(400,'Unsupported import category; submissions/registrations require a separate versioned import mapping.');
@@ -15,6 +15,7 @@ export async function stageImport(db:Database,input:unknown,actor:string){
    const raw=obj(x.data),contact_legacy_id=['leads','deals'].includes(kind)&&raw.contact_legacy_id?str(raw.contact_legacy_id,200,true):undefined;
    const data=docData(kind,contact_legacy_id?{...raw,contact_id:'00000000-0000-4000-a000-000000000000'}:raw);
    const hash=digest({kind,legacy_id,data,contact_legacy_id:contact_legacy_id??null});
+   if(kind==='contacts'){const fingerprint=digest(data);const prev=emails.get(data.email);if(prev&&prev!==fingerprint)fail(409,'Conflicting contact details for the same email in this CSV.');emails.set(data.email,fingerprint);const old=await one<any>(db,"select data from documents where kind='contacts' and lower(data->>'email')=$1",[data.email]);if(old&&digest(old.data)!==fingerprint)fail(409,'Existing contact has conflicting details. Reconcile before importing.');}
    const exist=await one<any>(db,'select content_hash from source_ids where source=$1 and kind=$2 and legacy_id=$3',[source,kind,legacy_id]);
    if(exist){if(exist.content_hash===hash){duplicate++;continue;}fail(409,'Existing source ID has different data; reconcile manually.');}
    clean.push({kind,legacy_id,data,hash,...(contact_legacy_id?{contact_legacy_id}:{})});

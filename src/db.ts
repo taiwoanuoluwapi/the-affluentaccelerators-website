@@ -100,6 +100,10 @@ export async function migrate(db: Database, projectId: string) {
         "insert into schema_migrations(name) values('002_orders.sql')",
       );
     }
+    if (!(await one(tx,"select 1 from schema_migrations where name='003_intake_files.sql'"))) {
+      for (const stmt of readFileSync(new URL("../migrations/003_intake_files.sql", import.meta.url),"utf8").split(/;\s*\n/).map(x=>x.trim()).filter(Boolean)) await tx.query(stmt);
+      await tx.query("insert into schema_migrations(name) values('003_intake_files.sql')");
+    }
   });
 }
 export function previewDbConfig() {
