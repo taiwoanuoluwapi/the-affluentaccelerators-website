@@ -1,53 +1,915 @@
 /* Public read-only / isolated preview UI. No external scripts, no payment, no Apps Script. */
 (() => {
-'use strict';
-const cfg=window.AFFLUENT_PREVIEW || {apiBase:'/api/v1/public',mode:'isolated-preview'};
-const base=cfg.apiBase;
-const page=(location.pathname.split('/').pop()||'index').replace(/\.html$/,'');
-const params=new URLSearchParams(location.search);
-const slug=params.get('slug');
-const el=(name,attrs={},children=[])=>{const n=document.createElement(name);for(const [k,v] of Object.entries(attrs)){if(v===undefined||v===null)continue;if(k==='text')n.textContent=String(v);else if(k==='class')n.className=v;else if(k==='disabled')n.disabled=!!v;else n.setAttribute(k,String(v));}for(const c of [].concat(children))n.append(c instanceof Node?c:document.createTextNode(String(c)));return n;};
-const a=(label,path,cls='btn')=>el('a',{href:path,class:cls,text:label});
-const text=(s)=>el('p',{text:s});
-const heading=(s,l=2)=>el('h'+l,{text:s});
-const status=el('div',{class:'preview-service',role:'status',text:'Checking isolated preview service…'});
-document.querySelector('.draft')?.after(status);
-let ready=false;
-const route=(name,s)=>'/'+name+'.html'+(s?'?slug='+encodeURIComponent(s):'');
-const url=(path)=>{if(base!=='/api/v1/public')throw Error('Preview API must be same origin.');return base+path;};
-async function req(path,opts={}){if(opts.method&&opts.method!=='GET'&&!ready)throw Error('The isolated preview service has not been verified. No submission was attempted.');const r=await fetch(url(path),{credentials:'omit',cache:'no-store',...opts,headers:{Accept:'application/json',...(opts.method==='POST'?{'Content-Type':'application/json'}:{}),...(opts.headers||{})}});if(!r.ok)throw Error(r.status===409?'This item or slot has changed. Refresh before trying again.':r.status===404?'This item is not available.':r.status===429?'Too many requests; please wait before trying again.':'The preview service could not complete the request.');const data=await r.json();if(!data||typeof data!=='object')throw Error('The service response could not be verified.');return data;}
-const list=async (name,query='')=>{const d=await req('/'+name+query);if(!Array.isArray(d.items))throw Error('Invalid catalogue response.');return d.items};
-const detail=async(name,id)=>{if(!/^[a-z0-9-]{1,120}$/.test(id||''))throw Error('This item is not available.');const d=await req('/'+name+'/'+encodeURIComponent(id));if(!d.item||d.item.slug!==id)throw Error('This item is not available.');return d.item};
-const card=(title,desc,link,label,tag)=>el('article',{class:'card'},[tag?el('span',{class:'badge',text:tag}):'',heading(title,3),text(desc||''),link?a(label,link,'textlink'):'']);
-const safeTitle=(item)=>typeof item.title==='string'?item.title:'Published item';
-const date=(s,zone='Africa/Lagos')=>{const d=new Date(s);try{return Number.isNaN(d.getTime())?'Time to be confirmed':new Intl.DateTimeFormat('en-NG',{dateStyle:'medium',timeStyle:'short',timeZone:zone}).format(d)+' · '+zone}catch{return 'Time to be confirmed'}};
-const money=(item)=>{const n=item.price_minor??item.amount_minor??item.price_kobo;const cur=item.currency;if(Number.isInteger(n)&&n>=0&&/^[A-Z]{3}$/.test(cur||'')){try{return new Intl.NumberFormat('en-NG',{style:'currency',currency:cur}).format(n/100)}catch{}}return 'Price to be confirmed';};
-const shell=(title,path='Home')=>{document.querySelectorAll('body>section,body>main,body>.pillars').forEach(n=>n.remove());const main=el('main',{class:'section'});const wrap=el('div',{class:'wrap'},[el('div',{class:'crumb',text:'Home / '+path}),heading(title,1)]);main.append(wrap);document.querySelector('footer').before(main);return wrap;};
-const note=(s)=>el('div',{class:'note',text:s});
-const err=(root,e)=>root.replaceChildren(note(e.message||'The preview service is not available.'));
-function catalogue(root,items,kind,linkpage){root.replaceChildren();if(!items.length){root.append(note('No published '+kind+' are available in the isolated preview.'));return;}const cards=el('div',{class:'cards'});for(const item of items){if(!item?.slug)continue;cards.append(card(safeTitle(item),item.description||item.summary,route(linkpage,item.slug),'View details →',kind==='products'?money(item):undefined));}root.append(cards);}
-const field=(label,type,name,required=false,options=[])=>{const inp=type==='select'?el('select',{name,required:required?'':null},[el('option',{value:'',text:'Choose an option'}),...options.map(o=>typeof o==='object'?el('option',{value:o.value,text:o.label??o.value}):el('option',{value:o,text:o}))]):type==='textarea'?el('textarea',{name,required:required?'':null,maxlength:2000}):el('input',{name,type,required:required?'':null,maxlength:240});return el('label',{},[label+(required?' *':''),inp]);};
-const consent=(name,label,required=false)=>el('label',{class:'consent-check'},[el('input',{type:'checkbox',name,required:required?'':null}),label]);
-const contactFields=()=>el('div',{class:'fields'},[field('Full name','text','contact_name',true),field('Email address','email','contact_email',true),field('WhatsApp or phone number','tel','contact_phone')]);
-const contact=(form)=>{const name=form.elements.contact_name.value.trim(),email=form.elements.contact_email.value.trim(),phone=form.elements.contact_phone.value.trim()||undefined;if(!name||!/@example\.(com|test)$/i.test(email)||phone&&!/^\+120255501[0-9]{2}$/.test(phone))throw Error('Use fictional preview details: example.com or example.test email and optional +1 202 555 0100–0199 phone (no spaces).');return {name,email,phone};};
-const uuid=()=>crypto.randomUUID?crypto.randomUUID():[...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,'0')).join('');
-function setDetail(root,title,description,kicker){const grid=el('div',{class:'split dynamic-detail'}),info=el('div',{},[el('span',{class:'kicker',text:kicker}),heading(title,2),text(description||'')]),pane=el('div');grid.append(info,pane);root.append(grid);return {info,pane};}
-function submission(form,build,path,expected,label='Submit'){
- const outcome=el('div',{class:'form-outcome',role:'status'}),button=el('button',{type:'submit',class:'btn',text:label,disabled:!ready});
- form.append(button,outcome);let pending=false;let lastBody='',key='';
- form.addEventListener('submit',async e=>{e.preventDefault();if(pending||!ready||!form.reportValidity())return;let payload;try{payload=build(form);const body=JSON.stringify(payload);if(body!==lastBody){key=uuid();lastBody=body;}payload.idempotency_key=key;pending=true;button.disabled=true;outcome.textContent='Submitting to the isolated preview service…';const result=await req(path,{method:'POST',body:JSON.stringify(payload)});if(!result.reference||!expected.includes(result.status))throw Error('The preview service did not confirm the expected outcome. Please review before retrying.');outcome.replaceChildren(el('strong',{text:result.status==='received'?'Received by the isolated preview':result.status==='requested'?'Pending owner review':result.status==='registered'?'Registered in the isolated preview':'Test request recorded'}),text('Reference: '+result.reference),text('No live payment, external notification, or real-world booking has been made.'));for(const f of form.querySelectorAll('input,textarea,select,button'))f.disabled=true;}catch(e){outcome.textContent=e.message;button.disabled=!ready;}finally{pending=false;}});
-}
-async function displayForm(root,item){const {info,pane}=setDetail(root,safeTitle(item),item.description,'Branded form');info.append(note('This is an isolated test form. Do not enter real personal data.'));const form=el('form',{class:'panel fields'});form.append(contactFields());const fields=Array.isArray(item.fields)?item.fields:[];if(item.version===undefined||!Array.isArray(item.fields))throw Error('The published form schema could not be verified.');for(const f of fields){const key=String(f.key??f.id??'');if(!/^[a-zA-Z0-9_-]{1,100}$/.test(key)||!f.label)throw Error('The form contains an unsupported field.');const kind=f.type==='phone'?'tel':f.type??'text';if(!['text','textarea','email','tel','number','select','date','checkbox'].includes(kind))throw Error('The form contains a field not supported in this preview.');form.append(kind==='checkbox'?consent('answer_'+key,f.label,!!f.required):field(f.label,kind,'answer_'+key,!!f.required,f.options||[]));}
- form.append(consent('request_consent','I agree to be contacted about this request.',true),consent('marketing','I would like to receive optional business updates.'));
- submission(form,f=>{const answers={};for(const v of fields){const k=String(v.key??v.id);const input=f.elements['answer_'+k];answers[k]=input.type==='checkbox'?input.checked:input.type==='number'&&input.value!==''?Number(input.value):input.value;}return {version:item.version,answers,contact:contact(f),consent:{marketing:f.elements.marketing.checked}};},'/forms/'+encodeURIComponent(item.slug)+'/submissions',['received'],'Submit test request');pane.append(form);}
-async function forms(){const root=shell('Forms & applications','Forms');try{if(slug){await displayForm(root,await detail('forms',slug));return;}const items=await list('forms');catalogue(root,items,'forms','survey');}catch(e){err(root,e)}}
-async function eventPage(){const root=shell('The Capital Conversations','Events');root.append(text('Executive conversations and practical learning for founders.'));const container=el('div');root.append(container);try{if(!slug){catalogue(container,await list('events'),'events','events');return;}const it=await detail('events',slug);const {info,pane}=setDetail(container,safeTitle(it),it.description,'Published event');const occurrences=Array.isArray(it.occurrences)?it.occurrences:[];if(!occurrences.length){pane.append(note('No published registration dates are available.'));return;}for(const occ of occurrences){const dateLabel=date(occ.start_at,it.timezone||'Africa/Lagos');const section=el('section',{class:'panel event-occurrence'},[heading(dateLabel,3)]);const open=it.registration_open===true&&occ.registration_open===true&&occ.capacity_remaining!==0;if(!open||new Date(occ.start_at)<=new Date()){section.append(note('Registration closed or not available.'));pane.append(section);continue;}const form=el('form',{class:'fields'},[contactFields(),consent('request_consent','I agree to be contacted about this event.',true),consent('marketing','I would like optional event updates.')]);submission(form,f=>({occurrence_id:occ.id??occ.occurrence_id,contact:contact(f),consent:{marketing:f.elements.marketing.checked}}),'/events/'+encodeURIComponent(it.slug)+'/register',['registered'],'Register for test event');section.append(form);pane.append(section);}}catch(e){err(container,e)}}
-async function products(){const root=shell(page==='checkout'?'Purchase options':'Products & resources','Products');try{if(!slug){catalogue(root,await list('products'),'products','product');return;}const it=await detail('products',slug);const {info,pane}=setDetail(root,safeTitle(it),it.description,'Published product');info.append(el('span',{class:'badge',text:money(it)}));if(page!=='checkout'){if(it.available===true&&it.checkout_mode==='test_only')pane.append(a('View purchase options',route('checkout',it.slug)));else pane.append(note('Purchase requests are unavailable.'));return;}if(it.available!==true||it.checkout_mode!=='test_only'){pane.append(note('Purchase requests are unavailable.'));return;}info.append(note('No live payment or order fulfilment. This isolated request uses fictional data only.'));const form=el('form',{class:'panel fields'},[field('Quantity','select','quantity',true,[1,2,3,4,5]),contactFields(),consent('request_consent','I agree to submit a test order request.',true)]);submission(form,f=>({quantity:Number(f.elements.quantity.value),contact:contact(f)}),'/products/'+encodeURIComponent(it.slug)+'/orders',['pending_test'],'Create test order');pane.append(form);}catch(e){err(root,e)}}
-async function booking(){const root=shell('Book a consultation','Booking');try{if(!slug){catalogue(root,await list('booking-types'),'booking options','booking');return;}const it=await detail('booking-types',slug);const {info,pane}=setDetail(root,safeTitle(it),it.description,'Discovery & diagnostic');info.append(note('Preview bookings are requests for owner review, not confirmed meetings.'));const form=el('form',{class:'panel fields'},[field('Date','date','date',true)]),slotBox=el('div',{class:'slots'}),slotStatus=el('p',{role:'status'}),timezone=el('p',{class:'subtle',text:'Times use the booking calendar timezone.'});form.append(timezone,slotStatus,slotBox,contactFields(),field('What would you like to discuss?','textarea','note'),consent('request_consent','I agree to submit a test booking request.',true));let chosen='',generation=0;form.elements.date.addEventListener('change',async()=>{chosen='';slotBox.replaceChildren();slotStatus.textContent='Checking available times…';const g=++generation;try{const items=await list('booking-types/'+encodeURIComponent(it.slug)+'/slots','?date='+encodeURIComponent(form.elements.date.value));if(g!==generation)return;if(!items.length){slotStatus.textContent='No slots available for this date.';return;}slotStatus.textContent='Choose an available time.';for(const slot of items){if(!slot.start_at||!slot.end_at)continue;let fmt;try{fmt=new Intl.DateTimeFormat('en-NG',{hour:'numeric',minute:'2-digit',timeZone:slot.timezone||it.timezone||'Africa/Lagos'}).format(new Date(slot.start_at))}catch{fmt=date(slot.start_at)}const b=el('button',{type:'button',class:'slot',text:fmt+' '+(slot.timezone||it.timezone||'')});b.addEventListener('click',()=>{chosen=slot.start_at;slotBox.querySelectorAll('.slot').forEach(n=>n.classList.remove('selected'));b.classList.add('selected');});slotBox.append(b);}}catch(e){if(g===generation)slotStatus.textContent=e.message;}});submission(form,f=>{if(!chosen)throw Error('Choose a published available time first.');return {start_at:chosen,contact:contact(f),note:f.elements.note.value.trim()};},'/booking-types/'+encodeURIComponent(it.slug)+'/book',['requested'],'Request test booking');pane.append(form);}catch(e){err(root,e)}}
-async function programmes(){const root=shell('Professional development','Programmes');try{if(!slug){catalogue(root,await list('content','?kind=programme'),'programmes','program');return;}const it=await detail('content',slug);root.append(heading(safeTitle(it)),text(it.description||''));if(it.form_slug)root.append(a('View application',route('application',it.form_slug)));else root.append(note('Applications are not currently published.'));}catch(e){err(root,e)}}
-async function home(){const wrap=el('section',{class:'section'},[el('div',{class:'wrap'},[heading('Published offerings'),el('div',{id:'published-offerings'})])]);document.querySelector('footer').before(wrap);const target=wrap.querySelector('#published-offerings');try{const result=await Promise.all([list('content'),list('products'),list('events')]);const cards=el('div',{class:'cards'});for(const [i,items] of result.entries())for(const item of items){if(!item.slug)continue;cards.append(card(safeTitle(item),item.description||item.summary,route(['program','product','events'][i],item.slug),'View details →'));}if(!cards.childNodes.length)target.append(note('No published offerings in the isolated preview.'));else target.append(cards);}catch(e){err(target,e)}}
-async function init(){try{const h=await req('/preview-status');if(h.preview!==true||h.synthetic_only!==true||h.live_payments!==false||h.external_sends!==false)throw Error('Preview mode could not be verified.');ready=true;status.textContent='Isolated preview service connected · use synthetic inputs only';status.classList.add('ready');}catch(e){status.textContent='Isolated preview API unavailable — all submissions disabled.';status.classList.add('offline');}
-if(!ready){if(page!=='index'){const r=shell('Preview not connected','Preview');r.append(note('The isolated preview service must be connected before published content or forms can load. No submissions, bookings or payments are available.'));}else{document.querySelectorAll('a[href]').forEach(n=>{if(n.getAttribute('href')?.includes('.html')&& !n.getAttribute('href')?.startsWith('index.html'))n.setAttribute('aria-disabled','true');});}return;}
-if(page==='index'||page==='home')await home();else if(['survey','forms','application','interest'].includes(page))await forms();else if(page==='events')await eventPage();else if(['product','checkout'].includes(page))await products();else if(page==='booking')await booking();else if(['program','careers'].includes(page))await programmes();}
-document.addEventListener('DOMContentLoaded',()=>{const menu=document.querySelector('.mobile-nav');if(menu){const details=el('details',{class:'mobile-menu'},[el('summary',{text:'Menu ☰'}),el('nav',{},[a('Consulting','/index.html#consulting',''),a('Playbook','/product.html',''),a('Programmes','/program.html',''),a('Events','/events.html',''),a('Book a call','/booking.html',''),a('Forms','/forms.html','')])]);menu.replaceWith(details);}void init();},{once:true});
+  "use strict";
+  const cfg = window.AFFLUENT_PREVIEW || {
+    apiBase: "/api/v1/public",
+    mode: "isolated-preview",
+  };
+  const base = cfg.apiBase;
+  const page = (location.pathname.split("/").pop() || "index").replace(
+    /\.html$/,
+    "",
+  );
+  const params = new URLSearchParams(location.search);
+  const slug = params.get("slug");
+  const el = (name, attrs = {}, children = []) => {
+    const n = document.createElement(name);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null) continue;
+      if (k === "text") n.textContent = String(v);
+      else if (k === "class") n.className = v;
+      else if (k === "disabled") n.disabled = !!v;
+      else n.setAttribute(k, String(v));
+    }
+    for (const c of [].concat(children))
+      n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return n;
+  };
+  const a = (label, path, cls = "btn") =>
+    el("a", { href: path, class: cls, text: label });
+  const text = (s) => el("p", { text: s });
+  const heading = (s, l = 2) => el("h" + l, { text: s });
+  const status = el("div", {
+    class: "preview-service",
+    role: "status",
+    text: "Checking isolated preview service…",
+  });
+
+  let ready = false;
+  const route = (name, s) =>
+    "/" + name + (s ? "?slug=" + encodeURIComponent(s) : "");
+  const url = (path) => {
+    if (base !== "/api/v1/public")
+      throw Error("Preview API must be same origin.");
+    return base + path;
+  };
+  async function req(path, opts = {}) {
+    if (opts.method && opts.method !== "GET" && !ready)
+      throw Error(
+        "The isolated preview service has not been verified. No submission was attempted.",
+      );
+    const r = await fetch(url(path), {
+      redirect: "error",
+      credentials: "omit",
+      cache: "no-store",
+      ...opts,
+      headers: {
+        Accept: "application/json",
+        ...(opts.method === "POST"
+          ? { "Content-Type": "application/json" }
+          : {}),
+        ...(opts.headers || {}),
+      },
+    });
+    if (!r.ok)
+      throw Error(
+        r.status === 400
+          ? (await r.json()).error
+          : r.status === 409
+            ? "This item or slot has changed. Refresh before trying again."
+            : r.status === 404
+              ? "This item is not available."
+              : r.status === 429
+                ? "Too many requests; please wait before trying again."
+                : "The preview service could not complete the request.",
+      );
+    const data = await r.json();
+    if (!data || typeof data !== "object")
+      throw Error("The service response could not be verified.");
+    return data;
+  }
+  const list = async (name, query = "") => {
+    const d = await req("/" + name + query);
+    if (!Array.isArray(d.items)) throw Error("Invalid catalogue response.");
+    return d.items;
+  };
+  const detail = async (name, id) => {
+    if (!/^[a-z0-9-]{1,120}$/.test(id || ""))
+      throw Error("This item is not available.");
+    const d = await req("/" + name + "/" + encodeURIComponent(id));
+    if (!d.item || d.item.slug !== id)
+      throw Error("This item is not available.");
+    return d.item;
+  };
+  const card = (title, desc, link, label, tag) =>
+    el("article", { class: "card" }, [
+      tag ? el("span", { class: "badge", text: tag }) : "",
+      heading(title, 3),
+      text(desc || ""),
+      link ? a(label, link, "textlink") : "",
+    ]);
+  const safeTitle = (item) =>
+    typeof item.title === "string" ? item.title : "Published item";
+  const date = (s, zone = "Africa/Lagos") => {
+    const d = new Date(s);
+    try {
+      return Number.isNaN(d.getTime())
+        ? "Time to be confirmed"
+        : new Intl.DateTimeFormat("en-NG", {
+            dateStyle: "medium",
+            timeStyle: "short",
+            timeZone: zone,
+          }).format(d) +
+            " · " +
+            zone;
+    } catch {
+      return "Time to be confirmed";
+    }
+  };
+  const money = (item) => {
+    const n = item.price_minor ?? item.amount_minor ?? item.price_kobo;
+    const cur = item.currency;
+    if (Number.isInteger(n) && n >= 0 && /^[A-Z]{3}$/.test(cur || "")) {
+      try {
+        return new Intl.NumberFormat("en-NG", {
+          style: "currency",
+          currency: cur,
+        }).format(n / 100);
+      } catch {}
+    }
+    return "Price to be confirmed";
+  };
+  const field = (label, type, name, required = false, options = []) => {
+    const inp =
+      type === "select"
+        ? el("select", { name, required: required ? "" : null }, [
+            el("option", { value: "", text: "Choose an option" }),
+            ...options.map((o) =>
+              typeof o === "object"
+                ? el("option", { value: o.value, text: o.label ?? o.value })
+                : el("option", { value: o, text: o }),
+            ),
+          ])
+        : type === "textarea"
+          ? el("textarea", {
+              name,
+              required: required ? "" : null,
+              maxlength: 2000,
+            })
+          : el("input", {
+              name,
+              type,
+              required: required ? "" : null,
+              maxlength: 240,
+            });
+    return el("label", {}, [label + (required ? " *" : ""), inp]);
+  };
+  const consent = (name, label, required = false) =>
+    el("label", { class: "consent-check" }, [
+      el("input", { type: "checkbox", name, required: required ? "" : null }),
+      label,
+    ]);
+  const contactFields = () =>
+    el("div", { class: "fields" }, [
+      field("Full name", "text", "contact_name", true),
+      field("Email address", "email", "contact_email", true),
+      field("Business name", "text", "company"),
+      field("Phone · optional", "tel", "contact_phone"),
+    ]);
+  const contact = (form) => {
+    const name = form.elements.contact_name.value.trim(),
+      email = form.elements.contact_email.value.trim(),
+      phone = form.elements.contact_phone.value.trim() || undefined;
+    if (
+      !name ||
+      !/@example\.(com|test)$/i.test(email) ||
+      (phone && !/^\+120255501[0-9]{2}$/.test(phone))
+    )
+      throw Error(
+        "Use fictional preview details: example.com or example.test email and optional +1 202 555 0100–0199 phone (no spaces).",
+      );
+    return { name, email, phone, company: form.elements.company.value.trim() };
+  };
+  const uuid = () =>
+    crypto.randomUUID
+      ? crypto.randomUUID()
+      : [...crypto.getRandomValues(new Uint8Array(16))]
+          .map((n) => n.toString(16).padStart(2, "0"))
+          .join("");
+  const art = {
+    book: '<div class="bookcase"><div class="book col ripple"><div class="k">The AffluentAccelerators</div><h2>The<br><span class="gold">CEOs</span><br>Playbook</h2><small>COMPILED BY<br>FULFILMENT TAIWO</small></div></div>',
+    poster:
+      '<div class="poster dark col"><div class="k">The AffluentAccelerators</div><h2>The Capital<br><em>Conversations</em></h2><div class="row"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 6V12L16 15"/></svg>Live online &nbsp; / &nbsp; 90 minutes</div></div>',
+    go: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 12H19M13 6L19 12L13 18"/></svg>',
+  };
+
+  const main = document.querySelector("main");
+  const div = (cls, ...nodes) => el("div", { class: cls }, nodes);
+  const col = (...items) => div("col", ...items),
+    kicker = (t) => div("k", t),
+    tag = (t) => div("tag", t),
+    sub = (t) => div("sub", t);
+  const H = (s) => heading(s, 1),
+    B = (s) => el("b", { text: s });
+  const screen = (...items) =>
+    main.replaceChildren(div("wrap section col", ...items));
+  const split = (l, r) => screen(div("split start", l, r));
+  const link = (name, s, label = "View details") =>
+    a(label + " →", route(name, s), "btn");
+  const pane = (...nodes) => div("card col", ...nodes);
+  const intro = (k, t, s) => div("col intro", kicker(k), H(t), text(s));
+  function graphic(it, fallback) {
+    if (it.hero_image && /^(https:\/\/|\/(?![\\/]))/i.test(it.hero_image))
+      return el("img", {
+        src: it.hero_image,
+        alt: it.title,
+        class: "item-photo",
+        referrerpolicy: "no-referrer",
+      });
+    if (fallback === "book" && !/playbook/i.test(it.title))
+      return div(
+        "poster col dark",
+        kicker("The AffluentAccelerators"),
+        heading(it.title, 2),
+        sub(it.kind),
+      );
+    if (
+      fallback === "poster" &&
+      !/capital conversations/i.test(it.category || it.title)
+    )
+      return div(
+        "poster col dark",
+        kicker("Upcoming event"),
+        heading(it.title, 2),
+        it.venue || "Online",
+      );
+    const box = div("");
+    box.innerHTML = art[fallback];
+    return box.firstElementChild;
+  }
+  function submit(form, endpoint, version, extra, expected, label) {
+    const button = el("button", { class: "btn", type: "submit", text: label }),
+      msg = el("div", { class: "answer", role: "status" });
+    form.append(
+      consent(
+        "request_consent",
+        "I agree to submit these fictional details for this request.",
+        true,
+      ),
+      consent("marketing", "I would also like business updates. Optional."),
+      button,
+      msg,
+    );
+    let prev = "",
+      key = "",
+      busy = false;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (busy || !form.reportValidity()) return;
+      try {
+        const data = {
+          version,
+          contact: contact(form),
+          consent: { marketing: form.elements.marketing.checked },
+          ...extra(form),
+        };
+        const json = JSON.stringify(data);
+        if (json !== prev) {
+          prev = json;
+          key = uuid();
+        }
+        busy = true;
+        button.disabled = true;
+        msg.textContent = "Saving…";
+        const r = await req(endpoint, {
+          method: "POST",
+          body: JSON.stringify({ ...data, idempotency_key: key }),
+        });
+        if (!r.reference || r.status !== expected)
+          throw Error(
+            "We could not confirm this request. Retry with the same details.",
+          );
+        const title = {
+          requested: "Your time is on hold.",
+          received: "Thank you, " + data.contact.name + ".",
+          registered: "Your seat is reserved.",
+          pending_test: "Your test order is pending.",
+        }[expected];
+        const note = {
+          requested:
+            "The owner has 30 minutes to confirm this request. After the hold expires, the time can reopen.",
+          received: "Your response is saved for review.",
+          registered: "Your registration is saved for this session.",
+          pending_test:
+            "No money was taken. Only the owner can simulate payment. Check the result below.",
+        }[expected];
+        const result = pane(
+          tag("Preview only"),
+          heading(title),
+          text(note),
+          B(r.reference),
+          sub("No messages were sent. This is a test record."),
+          a("Back to home", "/", "link"),
+        );
+        if (expected === "pending_test") {
+          const update = el("button", {
+              type: "button",
+              class: "btn",
+              text: "Check payment status",
+            }),
+            summary = col(B(money(r)), update);
+          result.append(summary);
+          update.onclick = async () => {
+            update.disabled = true;
+            try {
+              const { item: o } = await req("/order-status", {
+                method: "POST",
+                body: JSON.stringify({
+                  idempotency_key: key,
+                  reference: r.reference,
+                }),
+              });
+              if (o.reference !== r.reference)
+                throw Error("Reference mismatch.");
+              const paid = o.status === "paid_test";
+              result.children[1].textContent = paid
+                ? "Test receipt"
+                : o.status.replaceAll("_", " ");
+              result.children[2].textContent = paid
+                ? "Payment verified in simulation only."
+                : o.status === "pending_test"
+                  ? "Awaiting owner simulation. No payment has been taken."
+                  : "No further action required.";
+              summary.replaceChildren(
+                B(o.title + " × " + o.quantity),
+                heading(money(o), 3),
+                sub(o.stage || "Test checkout"),
+                update,
+              );
+              if (paid) {
+                const print = el("button", {
+                  class: "btn o",
+                  text: "Print receipt",
+                });
+                print.onclick = () => window.print();
+                summary.append(print);
+              }
+            } catch (e) {
+              update.textContent = "Retry status check";
+            } finally {
+              update.disabled = false;
+            }
+          };
+        }
+        form.replaceWith(result);
+        result.scrollIntoView({ block: "center" });
+      } catch (e) {
+        msg.textContent =
+          e instanceof TypeError
+            ? "We could not confirm your request. Check your connection and try again with the same details."
+            : e.message;
+        button.disabled = false;
+        button.textContent = "Try again";
+        busy = false;
+      }
+    };
+  }
+  function questions(form, specs = []) {
+    for (const f of specs) {
+      const n = "answer_" + f.id;
+      form.append(
+        f.type === "checkbox"
+          ? consent(n, f.label, f.required)
+          : field(
+              f.label,
+              f.type === "phone" ? "tel" : f.type,
+              n,
+              f.required,
+              f.options,
+            ),
+      );
+    }
+    return () =>
+      Object.fromEntries(
+        specs.map((f) => {
+          const i = form.elements.namedItem("answer_" + f.id);
+          return [
+            f.id,
+            i.type === "checkbox"
+              ? i.checked
+              : i.type === "number" && i.value !== ""
+                ? Number(i.value)
+                : i.value,
+          ];
+        }),
+      );
+  }
+  function formBox(t) {
+    const form = el("form", { class: "card fields" }, [
+      heading(t, 3),
+      sub(
+        "Use a fictional name and email such as ada@example.test. Leave phone blank or use +12025550101.",
+      ),
+      contactFields(),
+    ]);
+    form.elements.contact_email.placeholder = "ada@example.test";
+    return form;
+  }
+  function formPage(it) {
+    const form = formBox("Your details"),
+      answers = questions(form, it.fields);
+    submit(
+      form,
+      "/forms/" + it.slug + "/submissions",
+      it.version,
+      () => ({ answers: answers() }),
+      "received",
+      it.slug === "free-business-audit"
+        ? "Request my free audit"
+        : "Submit answers",
+    );
+    split(
+      intro(
+        it.slug === "free-business-audit"
+          ? "Free business audit"
+          : "The AffluentAccelerators",
+        it.title,
+        it.description,
+      ),
+      form,
+    );
+  }
+  function eventPage(it) {
+    const info = col(
+        graphic(it, "poster"),
+        heading(it.title, 2),
+        text(it.description),
+        B(it.venue),
+      ),
+      dates = col(heading("Choose a session", 2));
+    const paneRoot = div("col", dates);
+    for (const o of it.occurrences || []) {
+      const open = o.registration_open && Date.parse(o.start_at) > Date.now(),
+        d = new Date(o.start_at);
+      const dt = new Intl.DateTimeFormat("en-GB", {
+        timeZone: it.timezone,
+        day: "numeric",
+        month: "short",
+      })
+        .format(d)
+        .split(" ");
+      const choose = el("button", {
+        class: "btn",
+        text: open ? "Register" : "Closed",
+        disabled: !open,
+      });
+      const label = date(o.start_at, it.timezone);
+      dates.append(
+        div(
+          "item",
+          div("date", dt[0], el("span", { text: dt[1] })),
+          div(
+            "flex col tight",
+            B(label),
+            sub(
+              o.capacity_remaining == null
+                ? "Free entry"
+                : o.capacity_remaining + " seats left",
+            ),
+          ),
+          choose,
+        ),
+      );
+      choose.onclick = () => {
+        const form = formBox("Reserve your seat"),
+          change = el("button", {
+            type: "button",
+            class: "link",
+            text: "Change session",
+          });
+        change.onclick = () => paneRoot.replaceChildren(dates);
+        form.prepend(B(label), change);
+        const answers = questions(form, it.registration_fields);
+        submit(
+          form,
+          "/events/" + it.slug + "/register",
+          it.version,
+          () => ({ occurrence_id: o.id, answers: answers() }),
+          "registered",
+          "Reserve my seat",
+        );
+        paneRoot.replaceChildren(form);
+        form.scrollIntoView({ block: "start" });
+      };
+    }
+    split(info, paneRoot);
+  }
+  function product(it) {
+    const artBox = graphic(it, "book");
+    const info = col(
+      kicker(it.kind + " edition"),
+      H(it.title),
+      heading(money(it), 3),
+      text(it.description),
+    );
+    const open = it.available && it.checkout_mode === "test_only";
+    if (!open || page !== "checkout") {
+      info.append(
+        open
+          ? link("checkout", it.slug, "Continue to checkout")
+          : tag("Currently unavailable"),
+        sub("Preview price only. No real payment or delivery."),
+      );
+      return screen(div("pair center", artBox, info));
+    }
+    const form = formBox("Checkout"),
+      physical = it.kind === "physical",
+      summary = pane(
+        heading("Order summary", 3),
+        B(it.title),
+        sub("Test only · No money will be taken."),
+      );
+    form.append(
+      field(
+        "Quantity",
+        "select",
+        "quantity",
+        true,
+        Array.from(
+          { length: Math.min(50, it.remaining_quantity ?? 50) },
+          (_, i) => i + 1,
+        ),
+      ),
+    );
+    form.elements.quantity.value = "1";
+    if (physical) {
+      form.append(
+        field("Delivery option", "select", "method", true, [
+          { label: "Pickup", value: "pickup" },
+          { label: "Delivery within Nigeria", value: "delivery" },
+        ]),
+        field("Fictional delivery address", "textarea", "address"),
+      );
+      form.elements.method.value = "pickup";
+    }
+    function calculate() {
+      const delivery = physical && form.elements.method.value === "delivery";
+      if (physical) {
+        form.elements.address.required = delivery;
+        form.elements.address.parentElement.hidden = !delivery;
+        form.elements.address.disabled = !delivery;
+      }
+      const cost = Number(form.elements.quantity.value) * it.price_minor,
+        fee = delivery ? it.delivery_minor || 0 : 0;
+      summary.replaceChildren(
+        kicker("Order summary"),
+        heading(it.title, 3),
+        text("Subtotal · " + money({ currency: "NGN", amount_minor: cost })),
+        text("Delivery · " + money({ currency: "NGN", amount_minor: fee })),
+        div("rule"),
+        heading(
+          "Total " + money({ currency: "NGN", amount_minor: cost + fee }),
+        ),
+        sub("Test order only. No card details, real payment or shipping."),
+      );
+    }
+    form.onchange = calculate;
+    calculate();
+    submit(
+      form,
+      "/products/" + it.slug + "/orders",
+      it.version,
+      (f) => ({
+        quantity: Number(f.elements.quantity.value),
+        delivery: physical
+          ? {
+              method: f.elements.method.value,
+              address:
+                f.elements.method.value === "delivery"
+                  ? f.elements.address.value
+                  : "",
+            }
+          : undefined,
+      }),
+      "pending_test",
+      "Create test order",
+    );
+    split(summary, form);
+  }
+  function booking(it) {
+    const form = formBox("Request a time"),
+      slots = div("slots"),
+      msg = sub("Choose a date to see available times."),
+      choose = field("Date · " + it.timezone, "date", "date", true),
+      input = choose.querySelector("input");
+    const today = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: it.timezone,
+    }).format(new Date());
+    input.min = today;
+    const cal = col(),
+      cursor = new Date(today.slice(0, 7) + "-01T12:00Z");
+    function paint() {
+      const nav = div("apart"),
+        days = div("days", ...["M", "T", "W", "T", "F", "S", "S"].map(B));
+      for (const delta of [-1, 1]) {
+        const bt = el("button", {
+          type: "button",
+          class: "btn o",
+          text: delta === 1 ? "›" : "‹",
+          "aria-label": delta === 1 ? "Next month" : "Previous month",
+          disabled:
+            delta < 0 && cursor.toISOString().slice(0, 7) <= today.slice(0, 7),
+        });
+        bt.onclick = () => {
+          cursor.setUTCMonth(cursor.getUTCMonth() + delta);
+          paint();
+        };
+        nav.append(bt);
+        if (delta < 0)
+          nav.append(
+            heading(
+              cursor.toLocaleDateString("en-GB", {
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              }),
+              3,
+            ),
+          );
+      }
+      for (let i = 0; i < (cursor.getUTCDay() + 6) % 7; i++)
+        days.append(div(""));
+      const day = new Date(cursor);
+      while (day.getUTCMonth() === cursor.getUTCMonth()) {
+        const val = day.toISOString().slice(0, 10),
+          bt = el("button", {
+            type: "button",
+            text: day.getUTCDate(),
+            class: val === input.value ? "selected" : "",
+            disabled: val < today,
+          });
+        bt.onclick = () => {
+          input.value = val;
+          input.dispatchEvent(new Event("change"));
+        };
+        days.append(bt);
+        day.setUTCDate(day.getUTCDate() + 1);
+      }
+      cal.replaceChildren(nav, days);
+    }
+    paint();
+    form.prepend(cal, choose, msg, slots);
+    form.append(field("What would you like to discuss?", "textarea", "note"));
+    let chosen = "",
+      gen = 0;
+    input.onchange = async () => {
+      const id = ++gen;
+      chosen = "";
+      slots.replaceChildren();
+      msg.textContent = "Checking availability…";
+      if (input.value) {
+        cursor.setTime(Date.parse(input.value.slice(0, 7) + "-01T12:00Z"));
+        paint();
+      }
+      try {
+        const times = await list(
+          "booking-types/" + it.slug + "/slots",
+          "?date=" + encodeURIComponent(input.value),
+        );
+        if (id !== gen) return;
+        msg.textContent = times.length
+          ? "Choose an available time"
+          : "No openings on this day. Choose another date.";
+        for (const o of times) {
+          const bt = el("button", {
+            class: "slot",
+            type: "button",
+            text: new Intl.DateTimeFormat("en-NG", {
+              hour: "numeric",
+              minute: "2-digit",
+              timeZone: it.timezone,
+            }).format(new Date(o.start_at)),
+          });
+          bt.onclick = () => {
+            chosen = o.start_at;
+            slots
+              .querySelectorAll("button")
+              .forEach((x) => x.classList.remove("selected"));
+            bt.classList.add("selected");
+          };
+          slots.append(bt);
+        }
+      } catch (e) {
+        if (id === gen) msg.textContent = e.message;
+      }
+    };
+    submit(
+      form,
+      "/booking-types/" + it.slug + "/book",
+      it.version,
+      () => {
+        if (!chosen) throw Error("Choose an available time.");
+        return { start_at: chosen, note: form.elements.note.value };
+      },
+      "requested",
+      "Request this time",
+    );
+    split(
+      col(
+        intro("Consultation", it.title, it.description),
+        B(it.duration_minutes + " minutes · " + it.timezone),
+        sub("Your request is held for 30 minutes while the owner reviews it."),
+      ),
+      form,
+    );
+  }
+
+  const activeItems = (xs) =>
+    xs.some((x) => !x.slug.startsWith("demo-"))
+      ? xs.filter((x) => !x.slug.startsWith("demo-"))
+      : xs;
+  async function home() {
+    const [content, events, products, forms] = await Promise.all(
+      ["content", "events", "products", "forms"].map((t) => list(t)),
+    );
+    const doc = content.find((x) => x.slug === "home");
+    const hero = main.querySelector(".hero");
+    if (doc) {
+      const title = hero.querySelector("h1");
+      if (doc.title !== "Build a business that can grow beyond you.") {
+        title.classList.add("alt");
+        title.textContent = doc.title;
+      }
+      if (doc.description)
+        hero.querySelector("p").textContent = doc.description;
+      const primary = hero.querySelector(".audit");
+      if (doc.button) primary.replaceChildren(doc.button + " →");
+      if (doc.form_slug) primary.href = route("survey", doc.form_slug);
+      if (doc.hero_image && /^(https:\/\/|\/(?![\\/]))/.test(doc.hero_image))
+        hero.querySelector("img").src = doc.hero_image;
+    }
+    const target = document.getElementById("features");
+    const featured = (items, id) =>
+      items.find((x) => x.slug === id) || activeItems(items)[0];
+    const event = featured(
+      events.filter((x) =>
+        x.occurrences?.some((o) => new Date(o.start_at) > new Date()),
+      ),
+      doc?.event_slug,
+    );
+    const book = featured(products, doc?.product_slug);
+    if (event) {
+      const next = event.occurrences.find(
+        (o) => new Date(o.start_at) > new Date(),
+      );
+      target.append(
+        div("rule"),
+        div(
+          "wrap section pair center",
+          graphic(event, "poster"),
+          col(
+            kicker(event.category || "Events"),
+            heading(event.title),
+            text(event.description),
+            B(date(next.start_at, event.timezone)),
+            link("events", event.slug, "Choose a session"),
+          ),
+        ),
+      );
+    }
+    if (book)
+      target.append(
+        div("rule"),
+        div(
+          "wrap section pair center",
+          col(
+            kicker("Shop"),
+            heading(book.title),
+            text(book.description),
+            link("product", book.slug, "Explore product"),
+          ),
+          graphic(book, "book"),
+        ),
+      );
+    const pages = content.filter(
+      (i) => i.slug !== "home" && i.kind !== "programme",
+    );
+    if (pages.length)
+      target.append(
+        div(
+          "wrap section trio",
+          ...pages.map((it) =>
+            pane(
+              heading(it.title, 3),
+              text(it.description),
+              link("program", it.slug, "Read more"),
+            ),
+          ),
+        ),
+      );
+    if (doc?.body) target.append(div("wrap section article", doc.body));
+    if (!doc?.form_slug && !forms.some((x) => x.slug === "free-business-audit"))
+      hero.querySelector(".audit").href = "/forms";
+  }
+  const routes = {
+    forms: ["forms", "Forms & surveys", formPage],
+    survey: ["forms", "Forms & surveys", formPage],
+    application: ["forms", "Applications", formPage],
+    interest: ["forms", "Interest forms", formPage],
+    booking: ["booking-types", "Book a consultation", booking],
+    events: ["events", "Upcoming events", eventPage],
+    product: ["products", "Shop", product],
+    checkout: ["products", "Shop", product],
+    program: ["content", "Talent development", programme],
+    careers: ["content", "Programmes", programme],
+  };
+  function programme(it) {
+    const body = col(
+      intro(it.kind, it.title, it.description),
+      div("article", it.body || ""),
+    );
+    if (it.form_slug)
+      body.append(link("application", it.form_slug, "Register interest"));
+    if (it.link_slug) body.append(link("program", it.link_slug, "Read more"));
+    if (it.hero_image) split(body, graphic(it, "poster"));
+    else screen(body);
+  }
+  async function start() {
+    if (page !== "index" && !routes[page]) return;
+    try {
+      const h = await req("/preview-status");
+      if (
+        h.preview !== true ||
+        h.synthetic_only !== true ||
+        h.live_payments !== false ||
+        h.external_sends !== false
+      )
+        throw Error("Cannot verify preview mode.");
+      ready = true;
+      if (page === "index") return await home();
+      const [kind, title, display] = routes[page];
+      if (slug) return display(await detail(kind, slug));
+      const items = activeItems(
+        await list(kind, kind === "content" ? "?kind=programme" : ""),
+      );
+      if (items.length === 1 && ["booking-types", "events"].includes(kind))
+        return display(items[0]);
+      const grid = div(
+        kind === "products" || kind === "events" ? "pair shop" : "trio",
+      );
+      for (const it of items) {
+        const box = pane();
+        if (kind === "events") box.append(graphic(it, "poster"));
+        if (kind === "products")
+          box.append(graphic(it, "book"), tag(it.kind), B(money(it)));
+        box.append(heading(it.title, 3), text(it.description));
+        if (kind === "events") {
+          const upcoming = it.occurrences.filter(
+            (o) => Date.parse(o.start_at) > Date.now(),
+          );
+          box.append(
+            sub(
+              upcoming.length
+                ? date(upcoming[0].start_at, it.timezone)
+                : "Previous event",
+            ),
+          );
+        }
+        box.append(
+          link(
+            {
+              content: "program",
+              forms: "survey",
+              products: "product",
+              events: "events",
+              "booking-types": "booking",
+            }[kind],
+            it.slug,
+            kind === "events"
+              ? "View sessions"
+              : kind === "forms"
+                ? "Open form"
+                : "View details",
+          ),
+        );
+        grid.append(box);
+      }
+      screen(
+        kicker("The AffluentAccelerators"),
+        H(title),
+        items.length ? grid : text("There are no published items here yet."),
+      );
+    } catch (e) {
+      const retry = el("button", { class: "btn o", text: "Reload" });
+      retry.onclick = () => location.reload();
+      if (page === "index")
+        document
+          .getElementById("features")
+          .append(
+            div(
+              "wrap section",
+              text("Current listings could not load."),
+              retry,
+            ),
+          );
+      else
+        screen(
+          heading("This page is unavailable."),
+          text(e.message),
+          retry,
+          a("Return home", "/", "link"),
+        );
+    }
+  }
+  void start();
 })();
